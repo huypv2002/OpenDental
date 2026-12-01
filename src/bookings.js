@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { bookingHoursForDate, parseDateHours } from './bookingHours.js';
 import { config } from './config.js';
 import { pool } from './db.js';
@@ -121,16 +122,18 @@ function normalizeUsPhone(phone) {
   return `(${normalized.slice(0, 3)}) ${normalized.slice(3, 6)}-${normalized.slice(6)}`;
 }
 
-function phoneDigits(phone) {
-  const digits = String(phone ?? '').replace(/\D/g, '');
-  return digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+function bookingName(value) {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-// Online booking identity is DOB + phone. Names may be shortened or mistyped.
-function hasMatchingBookingPhone(patient, phone) {
-  const expected = phoneDigits(phone);
-  return expected.length === 10 && ['WirelessPhone', 'HmPhone', 'WkPhone']
-    .some((field) => phoneDigits(patient[field]) === expected);
+function hasMatchingBookingName(patient, input) {
+  return bookingName(patient.FName) === bookingName(input.firstName)
+    && bookingName(patient.LName) === bookingName(input.lastName);
+}
+
+function bookingIdentityLock(input) {
+  const identity = [bookingName(input.firstName), bookingName(input.lastName), input.birthdate];
+  return 'luk-booking:' + createHash('sha256').update(JSON.stringify(identity)).digest('base64url');
 }
 
 export async function appointmentPattern(connection, appointmentTypeNum, fallbackDurationMinutes) {
@@ -184,7 +187,7 @@ export async function assertSlotStillAvailable(input) {
 async function assertNoSameDayPatientBooking(connection, input) {
   const nextDate = dateKey(addDays(parseDate(input.date), 1));
   const [rows] = await connection.execute(
-    `SELECT a.AptNum, a.AptDateTime, p.WirelessPhone, p.HmPhone, p.WkPhone
+    `SELECT a.AptNum, a.AptDateTime, p.FName, p.LName
      FROM appointment a
      INNER JOIN patient p ON p.PatNum = a.PatNum
      WHERE a.AptStatus = 1
@@ -196,7 +199,7 @@ async function assertNoSameDayPatientBooking(connection, input) {
   );
 
   // Include all matching charts, including duplicates created before this rule.
-  if (rows.some((row) => hasMatchingBookingPhone(row, input.phone))) {
+  if (rows.some((row) => hasMatchingBookingName(row, input))) {
     const error = new Error('This patient already has an active online appointment on this date.');
     error.status = 409;
     throw error;
@@ -214,9 +217,8 @@ export async function findExistingOnlinePatient(connection, input) {
     [input.birthdate]
   );
 
-  // Normalize phone formatting in JS, including an optional US +1 prefix.
-  // Prefer the oldest chart when historical duplicates already exist.
-  return rows.find((row) => hasMatchingBookingPhone(row, input.phone)) || null;
+  // DOB is filtered in SQL. Reuse the oldest chart with the same full name.
+  return rows.find((row) => hasMatchingBookingName(row, input)) || null;
 }
 
 async function ensureDriverLicensePatField(connection, patNum, input, clinicDate) {
@@ -276,8 +278,20 @@ export async function createBooking(input) {
   await assertSlotStillAvailable(input);
 
   const connection = await pool.getConnection();
+  const lockName = bookingIdentityLock(input);
+  let locked = false;
+  let transactionStarted = false;
   try {
+    // Serialize website bookings for the same identity before checking for a chart.
+    const [[result]] = await connection.execute('SELECT GET_LOCK(?, 5) AS acquired', [lockName]);
+    locked = Number(result?.acquired) === 1;
+    if (!locked) {
+      const error = new Error('Another booking for this patient is being processed. Please try again.');
+      error.status = 409;
+      throw error;
+    }
     await connection.beginTransaction();
+    transactionStarted = true;
     await assertNoSameDayPatientBooking(connection, input);
 
     const clinicNow = clinicNowParts();
@@ -361,9 +375,19 @@ export async function createBooking(input) {
       endsAt: input.endsAt
     };
   } catch (error) {
-    await connection.rollback();
+    if (transactionStarted) await connection.rollback();
     throw error;
   } finally {
-    connection.release();
+    let releaseConnection = true;
+    if (locked) {
+      try {
+        const [[result]] = await connection.execute('SELECT RELEASE_LOCK(?) AS released', [lockName]);
+        releaseConnection = Number(result?.released) === 1;
+      } catch {
+        releaseConnection = false;
+      }
+    }
+    if (releaseConnection) connection.release();
+    else connection.destroy();
   }
 }

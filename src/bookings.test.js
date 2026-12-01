@@ -10,12 +10,12 @@ const originalPatient = {
   Birthdate: '1990-01-02', WirelessPhone: '(202)555-0111', HmPhone: '', WkPhone: ''
 };
 
-function harness(t, { patients = [originalPatient], appointments = [] } = {}) {
+function harness(t, { patients = [originalPatient], appointments = [], lockAcquired = 1 } = {}) {
   const statements = [];
   const events = [];
   const input = parseBookingBody({
     date, time: '09:00', dateHours: { [date]: { open: '09:00', close: '11:00' } },
-    firstName: 'Ngan', lastName: 'Do', birthdate: '1990-01-02', phone: '(202) 555-0111',
+    firstName: 'Bich Ngan', lastName: 'Do', birthdate: '1990-01-02', phone: '(202) 555-0111',
     durationMinutes: 30
   });
   const connection = {
@@ -25,6 +25,8 @@ function harness(t, { patients = [originalPatient], appointments = [] } = {}) {
     release() { events.push('release'); },
     async execute(sql, values) {
       statements.push({ sql, values });
+      if (sql.includes('GET_LOCK')) { events.push('lock'); return [[{ acquired: lockAcquired }]]; }
+      if (sql.includes('RELEASE_LOCK')) { events.push('unlock'); return [[{ released: 1 }]]; }
       if (sql.includes('FROM patient p')) {
         assert.deepEqual(values, [input.birthdate]);
         return [patients.filter((p) => p.Birthdate === values[0]).sort((a, b) => a.PatNum - b.PatNum)];
@@ -51,54 +53,31 @@ function harness(t, { patients = [originalPatient], appointments = [] } = {}) {
   return { input, statements, events };
 }
 
-test('shortened or incorrect name reuses the oldest DOB/phone match without changing the chart', async (t) => {
+test('reuses the oldest exact name and DOB match regardless of phone', async (t) => {
   const h = harness(t, { patients: [
-    { ...originalPatient, PatNum: 1340, FName: 'Ngan', LName: 'Do' }, originalPatient
+    { ...originalPatient, PatNum: 100, FName: 'OTHER', WirelessPhone: '(202) 555-0111' },
+    { ...originalPatient, PatNum: 1340, WirelessPhone: '(202) 555-0111' },
+    { ...originalPatient, WirelessPhone: null }
   ] });
-  h.input.firstName = 'Wrong';
-  h.input.lastName = 'Name';
+  h.input.firstName = 'Bich  Ngan';
   const result = await createBooking(h.input);
   assert.equal(result.patNum, 135);
   assert.equal(result.reusedPatient, true);
   assert.equal(h.statements.some(({ sql }) => /(?:INSERT INTO|UPDATE) patient\b/.test(sql)), false);
   const appointment = h.statements.find(({ sql }) => sql.includes('INSERT INTO appointment'));
   assert.equal(appointment.values[0], 135);
-  assert.equal(appointment.values[5], 0); // IsNewPatient
-  assert.match(appointment.values[7], /Name: Wrong Name/); // Preserve submitted name in the note.
-  assert.deepEqual(h.events, ['begin', 'commit', 'release']);
+  assert.equal(appointment.values[5], 0);
+  assert.deepEqual(h.events, ['lock', 'begin', 'commit', 'unlock', 'release']);
 });
 
-for (const field of ['WirelessPhone', 'HmPhone', 'WkPhone']) {
-  test(`matches formatted US phone with country prefix in ${field}`, async (t) => {
-    const h = harness(t, { patients: [{ ...originalPatient, WirelessPhone: '', [field]: '+1 202.555.0111' }] });
-    assert.equal((await createBooking(h.input)).patNum, 135);
-  });
-}
-
-test('the same full name and DOB/phone also reuse the existing chart', async (t) => {
-  const h = harness(t);
-  h.input.firstName = originalPatient.FName;
-  h.input.lastName = originalPatient.LName.trim();
-  h.input.driverLicense = 'NEW-LICENSE';
-  const result = await createBooking(h.input);
-  assert.equal(result.patNum, 135);
-  assert.equal(result.reusedPatient, true);
-});
-
-test('skip earlier charts with a different phone even when their DOB and name match', async (t) => {
-  const h = harness(t, { patients: [
-    { ...originalPatient, PatNum: 100, WirelessPhone: '(202) 555-0222' }, originalPatient
-  ] });
-  assert.equal((await createBooking(h.input)).patNum, 135);
-});
-
-for (const changed of ['phone', 'birthdate']) {
-  test(`a different ${changed} creates a new chart even with the same full name and license`, async (t) => {
+for (const [field, value] of [
+  ['firstName', 'Ngan'],
+  ['lastName', 'Pham'],
+  ['birthdate', '1990-01-03']
+]) {
+  test(`a different ${field} keeps family members separate even with a shared phone`, async (t) => {
     const h = harness(t);
-    h.input.firstName = originalPatient.FName;
-    h.input.lastName = originalPatient.LName.trim();
-    h.input.driverLicense = 'TEST-LICENSE';
-    h.input[changed] = changed === 'phone' ? '(202) 555-0222' : '1990-01-03';
+    h.input[field] = value;
     const result = await createBooking(h.input);
     assert.equal(result.patNum, 2000);
     assert.equal(result.reusedPatient, false);
@@ -107,19 +86,21 @@ for (const changed of ['phone', 'birthdate']) {
   });
 }
 
-test('same-day duplicate prevention also matches shortened names on historical duplicate charts', async (t) => {
-  const h = harness(t, { appointments: [{ AptNum: 4186, PatNum: 1340, WirelessPhone: '+1 (202) 555-0111' }] });
+test('same-day booking blocks matching identity across historical duplicate charts', async (t) => {
+  const h = harness(t, { appointments: [{ ...originalPatient, AptNum: 4186, PatNum: 1340, WirelessPhone: '(202) 555-0222' }] });
   await assert.rejects(createBooking(h.input), { status: 409 });
   assert.equal(h.statements.some(({ sql }) => /INSERT|UPDATE/.test(sql)), false);
-  assert.deepEqual(h.events, ['begin', 'rollback', 'release']);
+  assert.deepEqual(h.events, ['lock', 'begin', 'rollback', 'unlock', 'release']);
 });
 
-test('another patient with the same DOB but different phone does not block booking', async (t) => {
-  const h = harness(t, { appointments: [{ AptNum: 6000, WirelessPhone: '(202) 555-0222' }] });
+test('another patient with the same DOB and phone does not block booking', async (t) => {
+  const h = harness(t, { appointments: [{ ...originalPatient, AptNum: 6000, FName: 'OTHER' }] });
   assert.equal((await createBooking(h.input)).patNum, 135);
 });
 
-test('missing or invalid stored phones do not match and do not prevent creation', async (t) => {
-  const h = harness(t, { patients: [{ ...originalPatient, WirelessPhone: null, HmPhone: '', WkPhone: '555-0111' }] });
-  assert.equal((await createBooking(h.input)).reusedPatient, false);
+test('a booking that cannot acquire its identity lock performs no patient or appointment writes', async (t) => {
+  const h = harness(t, { lockAcquired: 0 });
+  await assert.rejects(createBooking(h.input), { status: 409 });
+  assert.deepEqual(h.events, ['lock', 'release']);
+  assert.equal(h.statements.length, 1);
 });
