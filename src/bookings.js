@@ -208,17 +208,23 @@ async function assertNoSameDayPatientBooking(connection, input) {
 
 export async function findExistingOnlinePatient(connection, input) {
   const [rows] = await connection.execute(
-    `SELECT
-       p.PatNum, p.FName, p.LName, p.WirelessPhone, p.HmPhone, p.WkPhone,
-       p.Email, p.Birthdate, p.Address, p.City, p.State, p.Zip
+    `SELECT p.PatNum, p.FName, p.LName, p.PatStatus
      FROM patient p
-     WHERE p.Birthdate = ?
-     ORDER BY p.PatNum`,
+     WHERE p.Birthdate = ?`,
     [input.birthdate]
   );
 
-  // DOB is filtered in SQL. Reuse the oldest chart with the same full name.
-  return rows.find((row) => hasMatchingBookingName(row, input)) || null;
+  const matches = rows.filter(row => hasMatchingBookingName(row, input));
+  if (!matches.length) return null;
+
+  // Open Dental PatStatus 0 is an active patient. An archived chart may have
+  // been merged into an active one, so PatNum ordering cannot choose the chart.
+  const active = matches.filter(row => row.PatStatus === 0 || row.PatStatus === '0');
+  if (active.length === 1) return active[0];
+
+  const error = new Error('We found an existing record with these details. Please contact the clinic to confirm the patient record and book your appointment.');
+  error.status = 409;
+  throw error;
 }
 
 async function ensureDriverLicensePatField(connection, patNum, input, clinicDate) {

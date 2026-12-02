@@ -6,7 +6,7 @@ import { pool } from './db.js';
 
 const date = '2099-10-17';
 const originalPatient = {
-  PatNum: 135, FName: 'BICH NGAN', LName: 'DO ',
+  PatNum: 135, PatStatus: 0, FName: 'BICH NGAN', LName: 'DO ',
   Birthdate: '1990-01-02', WirelessPhone: '(202)555-0111', HmPhone: '', WkPhone: ''
 };
 
@@ -53,10 +53,10 @@ function harness(t, { patients = [originalPatient], appointments = [], lockAcqui
   return { input, statements, events };
 }
 
-test('reuses the oldest exact name and DOB match regardless of phone', async (t) => {
+test('reuses the unique active name and DOB match over archived PatNum regardless of phone', async (t) => {
   const h = harness(t, { patients: [
     { ...originalPatient, PatNum: 100, FName: 'OTHER', WirelessPhone: '(202) 555-0111' },
-    { ...originalPatient, PatNum: 1340, WirelessPhone: '(202) 555-0111' },
+    { ...originalPatient, PatNum: 101, PatStatus: 3, WirelessPhone: '(202) 555-0111' },
     { ...originalPatient, WirelessPhone: null }
   ] });
   h.input.firstName = 'Bich  Ngan';
@@ -69,6 +69,18 @@ test('reuses the oldest exact name and DOB match regardless of phone', async (t)
   assert.equal(appointment.values[5], 0);
   assert.deepEqual(h.events, ['lock', 'begin', 'commit', 'unlock', 'release']);
 });
+
+for (const [label, patients] of [
+  ['an archived match only', [{ ...originalPatient, PatStatus: 3 }]],
+  ['multiple active matches', [originalPatient, { ...originalPatient, PatNum: 1340, WirelessPhone: '2025550222' }]]
+]) {
+  test(`booking with ${label} requires confirmation and creates no chart or appointment`, async (t) => {
+    const h = harness(t, { patients });
+    await assert.rejects(createBooking(h.input), { status: 409, message: /confirm the patient record/ });
+    assert.equal(h.statements.some(({ sql }) => /INSERT|UPDATE/.test(sql)), false);
+    assert.deepEqual(h.events, ['lock', 'begin', 'rollback', 'unlock', 'release']);
+  });
+}
 
 for (const [field, value] of [
   ['firstName', 'Ngan'],
