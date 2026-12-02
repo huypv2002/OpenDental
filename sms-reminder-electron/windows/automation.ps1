@@ -13,6 +13,7 @@ public static class LukNative {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int command);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr info);
@@ -329,39 +330,95 @@ function Compose-Sms($Request) {
   return @{ok=$true;mode='draft';verified=$true}
 }
 function Open-Patient($Request) {
-  $patient=$Request.patient
-  if (-not $patient.FName -or -not $patient.LName -or -not $patient.Birthdate) {throw 'Open Dental lookup requires first name, last name and birthdate.'}
-  $windows = @(Windows 'Open Dental')
-  if ($windows.Count -eq 0) {
+  $patNum=([string]$Request.patNum).Trim()
+  if ($patNum -notmatch '^[1-9]\d{0,17}$') {throw 'Open Dental View requires a valid Patient Number.'}
+
+  # Wait for the actual Open Dental process, not another window with the same title.
+  $apps=@(Get-Process -Name OpenDental -ErrorAction SilentlyContinue)
+  if ($apps.Count -eq 0) {
     $shortcuts=@('C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Open Dental.lnk','C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Open Dental\Open Dental.lnk',"$env:USERPROFILE\Desktop\Open Dental.lnk",'C:\Users\Public\Desktop\Open Dental.lnk')
     $shortcut=$shortcuts | Where-Object {Test-Path -LiteralPath $_} | Select-Object -First 1
     if (-not $shortcut) {throw 'Open Dental is not open and its shortcut was not found.'}
     Start-Process -FilePath $shortcut
   }
-  $window=Wait-Window 'Open Dental' 20
+  $deadline=[DateTime]::UtcNow.AddSeconds(20)
+  do {
+    $apps=@(Get-Process -Name OpenDental -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowHandle -ne [IntPtr]::Zero})
+    if ($apps.Count -gt 1) {throw 'More than one Open Dental window is open. Keep the correct database window open and try View again.'}
+    if ($apps.Count -eq 1) {break}
+    Start-Sleep -Milliseconds 250
+  } while ([DateTime]::UtcNow -lt $deadline)
+  if ($apps.Count -ne 1) {throw 'Open Dental is not ready. Open it and sign in before clicking View.'}
+  $handle=[IntPtr]$apps[0].MainWindowHandle
+  $window=$AE::FromHandle($handle)
   Foreground $window
-  Keys $window '^p' 1000
-  $picker=Wait-Window '(?i)Select Patient|Select a Patient' 10
-  Foreground $picker
-  Paste $picker ([string]$patient.LName)
-  Keys $picker '{TAB}'
-  Paste $picker ([string]$patient.FName)
-  Keys $picker '{TAB 6}'
-  if ($patient.PatNum) {Paste $picker ([string]$patient.PatNum)}
-  Keys $picker '{TAB 2}'
-  $birth=[DateTime]::Parse([string]$patient.Birthdate,[Globalization.CultureInfo]::InvariantCulture).ToString('MM/dd/yyyy')
-  Paste $picker $birth
-  Keys $picker '{ENTER}' 1000
-  # Return to the patient's chart using the same final action as Python.
-  $main=Wait-Window 'Open Dental' 8
-  Foreground $main
-  $rect=$main.Current.BoundingRectangle
-  [void][LukNative]::SetCursorPos([int]($rect.Left+48),[int]($rect.Top+134))
-  Assert-Focus $main
-  [LukNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-  [LukNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-  return @{ok=$true;mode='view-patient'}
+  if ([LukNative]::GetForegroundWindow() -ne $handle -or -not $window.Current.IsEnabled) {
+    throw 'Close any Open Dental dialog before clicking View.'
+  }
+
+  $buttons=@(Elements $window | Where-Object {
+    $_.Current.Name.Trim() -eq 'Select Patient' -and $_.Current.IsEnabled -and
+      -not $_.Current.IsOffscreen -and $_.Current.ControlType.ProgrammaticName -in @('ControlType.Button','ControlType.SplitButton')
+  })
+  if ($buttons.Count -gt 1) {throw 'Open Dental shows more than one Select Patient control. Open the patient manually by number.'}
+
+  # Open Dental supports the clipboard form PatNum:<number> on Select Patient.
+  $previous=[System.Windows.Forms.Clipboard]::GetDataObject()
+  $lookup="PatNum:$patNum"
+  try {
+    Clipboard-Text $lookup
+    if ([LukNative]::GetForegroundWindow() -ne $handle) {throw 'Focus moved away from Open Dental. View stopped.'}
+    if ($buttons.Count -eq 1) {
+      $invoke=$null
+      if ($buttons[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) {
+        $invoke.Invoke()
+      } else {
+        Click-Element $buttons[0] $window
+      }
+      Start-Sleep -Milliseconds 500
+    } else {
+      # Older custom toolbars may not expose Select Patient to UI Automation.
+      Keys $window '^p' 650
+    }
+  } finally {
+    try {
+      if ([System.Windows.Forms.Clipboard]::GetText() -ceq $lookup) {
+        if ($null -ne $previous) {[System.Windows.Forms.Clipboard]::SetDataObject($previous,$true)}
+        else {[System.Windows.Forms.Clipboard]::Clear()}
+      }
+    } catch {}
+  }
+  if ([LukNative]::GetForegroundWindow() -ne $handle -or -not $window.Current.IsEnabled) {
+    # Older versions can open the picker instead of consuming the clipboard.
+    $pickers=@(Windows '^(?i:Select (?:a )?Patient)$' | Where-Object {$_.Current.ProcessId -eq $apps[0].Id})
+    if ($pickers.Count -eq 1) {
+      $picker=$pickers[0]
+      Foreground $picker
+      $controls=@(Elements $picker)
+      $fields=@($controls | Where-Object {
+        $_.Current.AutomationId -eq 'textPatNum' -and $_.Current.ControlType -eq $EditType -and
+          $_.Current.IsEnabled -and -not $_.Current.IsOffscreen
+      })
+      $search=@($controls | Where-Object {
+        ($_.Current.AutomationId -eq 'butSearch' -or $_.Current.Name -eq 'Search') -and
+          $_.Current.ControlType -eq $ButtonType -and $_.Current.IsEnabled -and -not $_.Current.IsOffscreen
+      })
+      if ($fields.Count -eq 1 -and $search.Count -eq 1) {
+        $valuePattern=$null
+        if ($fields[0].TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$valuePattern) -and -not $valuePattern.Current.IsReadOnly) {
+          $valuePattern.SetValue($patNum)
+          if ((Value $fields[0]).Trim() -ceq $patNum) {
+            Click-Element $search[0] $picker
+            return @{ok=$true;mode='confirm-patient';patNum=$patNum}
+          }
+        }
+      }
+    }
+    throw "Open Dental opened a dialog. Check it and confirm Patient #$patNum before continuing."
+  }
+  return @{ok=$true;mode='view-patient';patNum=$patNum}
 }
+
 try {
   $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
   switch ($request.action) {

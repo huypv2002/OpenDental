@@ -83,6 +83,15 @@ async function run() {
     await application.evaluate(async()=>{
       const require=process.mainModule.require.bind(process.mainModule);
       const {DemoBridge}=require('./lib/demo.cjs');
+      const {WindowsAdapter}=require('./lib/windows.cjs');
+      const runNative=WindowsAdapter.prototype.run;
+      WindowsAdapter.prototype.run=async function(payload){
+        if(payload.action==='view-patient') {
+          if(payload.patNum!=='70'||'patient' in payload) throw Error('Unexpected View patient payload');
+          globalThis.testViewPatNum=payload.patNum;
+        }
+        return runNative.call(this,payload);
+      };
       const original=DemoBridge.prototype.request;
       DemoBridge.prototype.request=async function(method,route,params,...rest){
         if(route==='/api/admin/patients'&&params.q==='#70')return {patients:[{PatNum:70,FName:'Exact',LName:'Patient',WirelessPhone:'2815550070',Language:'English',AptDateTime:'2026-10-12 09:30:00'}]};
@@ -154,6 +163,9 @@ async function run() {
     await page.click('#refresh-patient');
     await page.waitForFunction(()=>document.querySelectorAll('#table-patient tr[data-row]').length===1&&document.getElementById('table-patient').textContent.includes('Exact'));
     assert.match(await page.locator('#table-patient').innerText(),/70/);
+    await page.locator('#table-patient [data-row-action="view"]').first().click();
+    await page.waitForFunction(()=>document.getElementById("status-text").textContent.includes("view-patient simulated"));
+    assert.equal(await application.evaluate(()=>globalThis.testViewPatNum),'70');
     await page.fill('#search-patient','#77777');await page.press('#search-patient','Enter');
     await page.waitForFunction(()=>document.getElementById('table-patient').textContent.includes('Search failed: Synthetic Bridge search failure'));
     await page.fill('#search-patient','#0');await page.click('#refresh-patient');
@@ -167,8 +179,6 @@ async function run() {
     await page.locator('#table-patient [data-row-action="history"]').first().click();
     await page.waitForSelector("#modal[open]");assert.match(await page.locator("#modal").innerText(),/Synthetic history/);
     await page.click('[data-modal-result="close"]');
-    await page.locator('#table-patient [data-row-action="view"]').first().click();
-    await page.waitForFunction(()=>document.getElementById("status-text").textContent.includes("view-patient simulated"));
     await page.click("#compose-patient");
     await page.waitForSelector("#modal[open]");
     assert.match(await page.locator("#modal").innerText(), /Confirm SMS sent/);

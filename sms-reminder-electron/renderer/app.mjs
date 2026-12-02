@@ -472,16 +472,12 @@ async function tableClick(kind, event) {
   const row = visibleRows(kind)[Number(tr.dataset.row)];
   if (!row) return;
   const action = event.target.closest("[data-row-action]")?.dataset.rowAction;
-  if (action === "view")
-    return api("native", {
-      action: "view-patient",
-      patient: {
-        FName: row.FName,
-        LName: row.LName,
-        Birthdate: row.Birthdate,
-        PatNum: row.PatNum,
-      },
-    });
+  if (action === "view") {
+    const result = await api("native", { action: "view-patient", patNum: row.PatNum });
+    if (result.mode === "confirm-patient")
+      toast(`Check the result for Patient #${result.patNum} in Open Dental and click OK.`);
+    return result;
+  }
   if (action === "history") return history(row);
   if (event.target.closest("input,select,button")) return;
   const id = rowID(row);

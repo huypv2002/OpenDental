@@ -489,9 +489,17 @@ async function dispatch(action, p, resources) {
     case "native": {
       if (!["open-phone", "view-patient", "snapshot"].includes(p.action))
         throw new Error("Unknown Windows operation.");
-      const result = await service.exclusive(() =>
-        service.windows.run({ action: p.action, patient: p.patient }),
-      );
+      const payload = { action: p.action };
+      if (p.action === "view-patient") {
+        const rawPatNum = p.patNum ?? p.patient?.PatNum;
+        const patNum = String(rawPatNum ?? "").trim();
+        if (!/^[1-9]\d{0,17}$/.test(patNum) ||
+            (typeof rawPatNum === "number" && !Number.isSafeInteger(rawPatNum))) {
+          throw new Error("This row has no valid Open Dental patient number. Search by Patient Number and try View again.");
+        }
+        payload.patNum = patNum;
+      }
+      const result = await service.exclusive(() => service.windows.run(payload));
       if (p.action === "snapshot") {
         store.write("phone-link-snapshot.json", result);
         result.savedTo = path.join(store.dir, "phone-link-snapshot.json");
