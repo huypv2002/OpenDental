@@ -35,12 +35,13 @@ export async function claimBookingSms(db, clinicNow) {
   await db.execute(`UPDATE ${TABLE} SET Status = 'needs-review'
     WHERE Status = 'sending' AND ClaimedAt < DATE_SUB(NOW(), INTERVAL 5 MINUTE)`);
   await db.execute(`UPDATE ${TABLE} SET Status = 'skipped', FinishedAt = NOW()
-    WHERE Status = 'queued' AND (AptDateTime <= ? OR CreatedAt < DATE_SUB(NOW(), INTERVAL 1 DAY))`, [clinicNow]);
+    WHERE Status IN ('queued', 'retry-wait') AND (AptDateTime <= ? OR CreatedAt < DATE_SUB(NOW(), INTERVAL 1 DAY))`, [clinicNow]);
 
   const token = randomUUID();
   const [claim] = await db.execute(`UPDATE ${TABLE}
-    SET Status = 'sending', ClaimedAt = NOW(), ClaimToken = ?
-    WHERE Status = 'queued' ORDER BY CreatedAt, AptNum LIMIT 1`, [token]);
+    SET Status = 'sending', ClaimedAt = NOW(), ClaimToken = ?, FinishedAt = NULL
+    WHERE (Status = 'queued' OR (Status = 'retry-wait' AND FinishedAt <= DATE_SUB(NOW(), INTERVAL 30 SECOND)))
+    ORDER BY CreatedAt, AptNum LIMIT 1`, [token]);
   if (!claim.affectedRows) return { job: null };
 
   const [rows] = await db.execute(`SELECT sms.AptNum, sms.PatNum, sms.Phone,
@@ -59,7 +60,7 @@ export async function claimBookingSms(db, clinicNow) {
   return { job: { ...rows[0], token } };
 }
 
-export async function finishBookingSms(db, body, statuses = ['submitted', 'needs-review']) {
+export async function finishBookingSms(db, body, statuses = ['submitted', 'needs-review', 'retry-wait']) {
   const { token, status } = body;
   if (typeof token !== 'string' || !/^[0-9a-f-]{36}$/.test(token) || !statuses.includes(status)) {
     throw Object.assign(new Error('Invalid confirmation result.'), { status: 400 });
@@ -70,7 +71,27 @@ export async function finishBookingSms(db, body, statuses = ['submitted', 'needs
   const [[existing]] = await db.execute(`SELECT Status FROM ${TABLE}
     WHERE ClaimToken = ? AND FinishedAt IS NOT NULL`, [token]);
   if (existing?.Status === status) return { status };
+  // A safe retry may already have been claimed again. Acknowledge its old
+  // release without changing the newer claim.
+  if (!existing && status === 'retry-wait') return { status };
+  if (existing?.Status === 'retry-wait' && status === 'needs-review') return { status };
   throw Object.assign(new Error('Confirmation claim was not found or already has a different result.'), { status: 409 });
+}
+
+export async function retryReviewedBookingSms(db, body, clinicNow) {
+  const aptNum = Number(body.aptNum);
+  if (!Number.isSafeInteger(aptNum) || aptNum < 1 || body.confirmedNotSent !== true)
+    throw Object.assign(new Error('Confirm in Phone Link that the SMS was not sent before retrying.'), { status: 400 });
+  const [result] = await db.execute(`UPDATE ${TABLE} sms
+    JOIN appointment a ON a.AptNum = sms.AptNum AND a.PatNum = sms.PatNum
+      AND a.AptDateTime = sms.AptDateTime AND a.AptStatus = 1
+    SET sms.Status = 'retry-wait', sms.FinishedAt = NOW()
+    WHERE sms.AptNum = ? AND sms.Status = 'needs-review'
+      AND sms.FinishedAt IS NOT NULL AND a.AptDateTime > ?
+      AND sms.CreatedAt >= DATE_SUB(NOW(), INTERVAL 1 DAY)`, [aptNum, clinicNow]);
+  if (!result.affectedRows)
+    throw Object.assign(new Error('This booking is no longer eligible for retry. Refresh its status.'), { status: 409 });
+  return { status: 'retry-wait' };
 }
 
 export async function listBookingSms(db) {

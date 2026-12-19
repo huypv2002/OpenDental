@@ -1,8 +1,8 @@
 const { randomUUID } = require("node:crypto");
 const { lookupLegacyRecall } = require("./recall-lookup.cjs");
 class SmsService {
-  constructor({ store, bridge, windows, model, machine, emit, demo = false, bookingSmsAvailable = process.platform === "win32" }) {
-    Object.assign(this, { store, bridge, windows, model, machine, emit, demo, bookingSmsAvailable });
+  constructor({ store, bridge, windows, model, machine, emit, demo = false, bookingSmsAvailable = process.platform === "win32", bookingSmsIdle = () => true }) {
+    Object.assign(this, { store, bridge, windows, model, machine, emit, demo, bookingSmsAvailable, bookingSmsIdle });
     // Upgrade keys written by the first Electron build, which retained +1 prefixes.
     let migrated = false;
     for (const [key, entry] of Object.entries(store.state.ledger)) {
@@ -640,16 +640,29 @@ class SmsService {
         this.notify();
       }
     }
-    await this.pollBookingSms();
+    await this.pollBookingSms(now);
   }
-  async pollBookingSms() {
+  async pollBookingSms(now = new Date()) {
     if (this.demo || !this.bookingSmsAvailable || !this.config.booking_sms_worker || !this.config.api_token ||
         this.model.isFD2(this.config, this.machine) || Date.now() < this.bookingPollAfter ||
         this.busy || this.monitorBusy || this.store.state.pendingDraft) return;
+    const clock = this.model.clinicClock(now, this.config.time_zone);
+    const time = this.config.scheduled_send_time;
+    const [hour, minute] = time.split(":").map(Number);
+    const target = hour * 60 + minute;
+    const minutesUntil = (target - clock.minutes + 1440) % 1440;
+    const approaching = minutesUntil > 0 && minutesUntil <= 2;
+    const scheduledDate = approaching && clock.minutes > target ? this.model.addDays(clock.date, 1) : clock.date;
+    const scheduleKey = `${scheduledDate} ${time}`;
+    const dailyPending = (this.monitoring && this.store.state.lastSchedule !== scheduleKey) ||
+      (this.recallMonitoring && this.store.state.lastRecallSchedule !== scheduleKey);
+    if (dailyPending && (approaching || (clock.minutes >= target && clock.minutes <= target + 30))) return;
+    if (!this.store.state.bookingSmsResult && !this.bookingSmsIdle()) return;
     this.bookingPollAfter = Date.now() + 15000;
     try {
       await this.exclusive(async () => {
         if (this.store.state.bookingSmsResult) await this.syncBookingSms();
+        if (!this.bookingSmsIdle()) return;
         if (!this.library.templates.booking_confirmation?.US) {
           await this.templates();
           if (!this.library.templates.booking_confirmation?.US)
@@ -675,10 +688,16 @@ class SmsService {
             ...job, WirelessPhone: phone, _TemplateKey: key,
             _TemplateCountry: fresh.countries?.booking_confirmation?.[key],
           }, template, this.today);
-          const result = await this.windows.run({ action: "sms", mode: "send", bookingConfirmation: true, phone, message });
-          if (result.status === "submitted") status = "submitted";
+          if (!this.bookingSmsIdle()) {
+            status = "retry-wait";
+            this.activity(`Booking #${job.AptNum}: R5 became active; waiting for an idle desktop.`);
+          } else {
+            const result = await this.windows.run({ action: "sms", mode: "send", bookingConfirmation: true, phone, message });
+            if (result.status === "submitted") status = "submitted";
+          }
         } catch (error) {
-          this.activity(`Booking #${job.AptNum}: Phone Link needs review. ${error.message}`);
+          if (error.safeToRetryBooking === true) status = "retry-wait";
+          this.activity(`Booking #${job.AptNum}: Phone Link ${status}. ${error.message}`);
         }
         this.store.state.bookingSmsResult = { token, status };
         this.store.saveState();

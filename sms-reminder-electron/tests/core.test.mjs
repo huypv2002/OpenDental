@@ -55,6 +55,7 @@ function fixture(options = {}) {
     emit: (e) => events.push(e),
     demo: options.demo || false,
     bookingSmsAvailable: options.bookingSmsAvailable ?? true,
+    bookingSmsIdle: options.bookingSmsIdle ?? (() => true),
   });
   service.library = {
     templates: {
@@ -230,6 +231,52 @@ test("online booking uses the saved patient language template and validates plac
     assert.equal(native[0].message, "Hola Alex, cita confirmada 01/05/2099 a las 3:30 PM.");
     assert.match(model.bookingConfirmationTemplateIssue("{date} {time} {password}",), /Unsupported/);
     assert.match(model.bookingConfirmationTemplateIssue("Your appointment is confirmed."), /date and time/);
+  });
+});
+test("booking waits for desktop idle and releases only proven pre-message focus failures", async () => {
+  const job = { AptNum: 94, AptDateTime: "2099-01-05 15:30:00", Phone: "2815550100", token: "claim-94" };
+  let idle = false;
+  await using({
+    config: { booking_sms_worker: true },
+    bookingSmsIdle: () => idle,
+    request: (_method, route) => route === "/api/sms-templates"
+      ? { templates: { booking_confirmation: { US: "{date} {time}" } } }
+      : route.endsWith("/claim") ? { job } : {},
+    native: () => { throw Object.assign(new Error("Focus moved outside Phone Link before message entry"), { safeToRetryBooking: true }); },
+  }, async ({ service, requests, native }) => {
+    await service.tick();
+    assert.equal(requests.length, 0);
+    idle = true;
+    await service.tick();
+    assert.equal(native.length, 1);
+    assert.deepEqual(requests.at(-1).body, { token: job.token, status: "retry-wait" });
+  });
+});
+
+test("booking worker cannot take Phone Link from daily reminders or six-month Recall", async () => {
+  const events = [];
+  const options = {
+    config: { booking_sms_worker: true, scheduled_send_time: "11:00" },
+    bookingSmsIdle: () => true,
+    request: (_method, route) => {
+      if (route === "/api/sms-templates") return { templates: { booking_confirmation: { US: "{date} {time}" } } };
+      if (route.endsWith("/claim")) { events.push("booking"); return { job: null }; }
+      throw new Error("Unexpected booking request");
+    }
+  };
+  await using(options, async ({ service }) => {
+    service.monitoring = service.recallMonitoring = true;
+    service.load = async () => ({ rows: ["daily"] });
+    service.loadDailyRecall = async () => ["recall"];
+    service.send = async rows => {
+      assert.equal(service.monitorBusy, true);
+      await service.pollBookingSms();
+      events.push(rows[0]);
+    };
+    await service.tick(new Date("2099-01-05T16:59:00Z"));
+    assert.deepEqual(events, []);
+    await service.tick(new Date("2099-01-05T17:00:00Z"));
+    assert.deepEqual(events, ["daily", "daily", "recall", "booking"]);
   });
 });
 test("clinic clock follows Houston DST instead of the Mac/Windows host zone", () => {

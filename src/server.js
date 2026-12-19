@@ -37,7 +37,7 @@ import {
   saveAdminAccount
 } from './adminAuth.js';
 import { createBooking, parseBookingBody, clinicNowParts } from './bookings.js';
-import { claimBookingSms, ensureBookingSmsTable, finishBookingSms, listBookingSms } from './bookingSms.js';
+import { claimBookingSms, ensureBookingSmsTable, finishBookingSms, listBookingSms, retryReviewedBookingSms } from './bookingSms.js';
 import { sendBookingEmails } from './email.js';
 import { saveBookingFiles } from './files.js';
 import {
@@ -452,6 +452,16 @@ app.get('/api/booking-sms', requireApiToken, async (_req, res, next) => {
     if (!config.bookingSmsEnabled) return res.json({ ok: true, data: { enabled: false, rows: [] } });
     await ensureBookingSmsTable(pool);
     res.json({ ok: true, data: { enabled: true, ...await listBookingSms(pool) } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/booking-sms/retry', requireApiToken, async (req, res, next) => {
+  try {
+    if (!config.bookingSmsEnabled) throw Object.assign(new Error('Online booking SMS is disabled.'), { status: 409 });
+    await ensureBookingSmsTable(pool);
+    res.json({ ok: true, data: await retryReviewedBookingSms(pool, req.body ?? {}, clinicNowParts().dateTime) });
   } catch (error) {
     next(error);
   }

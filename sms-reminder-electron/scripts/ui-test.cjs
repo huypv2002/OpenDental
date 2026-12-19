@@ -81,6 +81,10 @@ async function run() {
     await page.getByRole("heading", { name: "Online booking confirmations" }).waitFor();
     assert.match(await page.locator("#modal").innerText(), /Submitted in Phone Link/);
     assert.match(await page.locator("#modal").innerText(), /•••• 1007/);
+    await page.click('#modal [data-modal-result="retry:8008"]');
+    await page.getByRole("heading", { name: "Retry booking confirmation?" }).waitFor();
+    await page.click('#modal [data-modal-result="yes"]');
+    await page.waitForFunction(() => document.getElementById("modal").textContent.includes("Waiting to retry when R5 is idle"));
     await page.click('#modal [data-modal-result="close"]');
     await page.getByRole("button", { name: "Settings", exact: true }).first().click();
     await page

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, shell, powerMonitor } = require("electron");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -90,6 +90,7 @@ async function start() {
     machine: process.env.COMPUTERNAME || os.hostname(),
     emit,
     demo,
+    bookingSmsIdle: () => powerMonitor.getSystemIdleState(10) === "idle",
   });
   // A private deployment config beside the EXE seeds only a new workstation.
   // Existing settings always win; credentials stay outside the app archive.
@@ -427,6 +428,8 @@ async function dispatch(action, p, resources) {
       );
     case "booking-sms-history":
       return service.bridge.request("GET", "/api/booking-sms");
+    case "booking-sms-retry":
+      return service.bridge.request("POST", "/api/booking-sms/retry", {}, { aptNum: p.aptNum, confirmedNotSent: p.confirmedNotSent === true });
     case "upcoming-appointments":
       return service.upcomingAppointments(p.patNum);
     case "preview-upcoming-reminder":

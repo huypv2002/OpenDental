@@ -724,14 +724,22 @@ async function remindUpcoming() {
 }
 async function showBookingSmsHistory() {
   const { enabled, rows } = await api("booking-sms-history");
-  const labels = { queued: "Queued", sending: "Sending", submitted: "Submitted in Phone Link", "needs-review": "Needs review", skipped: "Skipped" };
+  const labels = { queued: "Queued", "retry-wait": "Waiting to retry when R5 is idle", sending: "Sending", submitted: "Submitted in Phone Link", "needs-review": "Needs review", skipped: "Skipped" };
   const entries = rows.map(row =>
-    `<tr><td>#${escape(row.AptNum)}</td><td>${escape(formatDate(row.AptDateTime))} at ${escape(formatTime(row.AptDateTime))}</td><td>•••• ${escape(row.PhoneLastFour)}</td><td>${escape(labels[row.Status] || row.Status)}</td></tr>`,
+    `<tr><td>#${escape(row.AptNum)}</td><td>${escape(formatDate(row.AptDateTime))} at ${escape(formatTime(row.AptDateTime))}</td><td>•••• ${escape(row.PhoneLastFour)}</td><td>${escape(labels[row.Status] || row.Status)}</td><td>${row.Status === "needs-review" ? `<button data-modal-result="retry:${escape(row.AptNum)}">Retry</button>` : ""}</td></tr>`,
   ).join("");
-  await modal(`<h2>Online booking confirmations</h2>
-    ${entries ? `<div class="dialog-table"><table><thead><tr><th>Appointment</th><th>Houston time</th><th>Phone</th><th>Status</th></tr></thead><tbody>${entries}</tbody></table></div>`
+  const action = await modal(`<h2>Online booking confirmations</h2>
+    ${entries ? `<div class="dialog-table"><table><thead><tr><th>Appointment</th><th>Houston time</th><th>Phone</th><th>Status</th><th>Action</th></tr></thead><tbody>${entries}</tbody></table></div>`
       : `<p>${enabled ? "No booking confirmations yet." : "Online booking SMS is disabled on the Bridge."}</p>`}
     <div class="actions"><button data-modal-result="close">Close</button></div>`);
+  if (action?.startsWith("retry:")) {
+    const aptNum = Number(action.slice(6));
+    if (await question("Retry booking confirmation?", `Check Phone Link for appointment #${aptNum}. Confirm the SMS was not sent before putting it back in the queue.`, "Confirmed not sent — retry")) {
+      await api("booking-sms-retry", { aptNum, confirmedNotSent: true });
+      toast("Booking confirmation returned to the queue.");
+    }
+    await showBookingSmsHistory();
+  }
 }
 function patientNumber(query) {
   const match = query.trim().match(/^#?(\d+)$/);

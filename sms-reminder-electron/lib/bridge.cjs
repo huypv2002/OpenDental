@@ -17,6 +17,7 @@ const GETS = new Set([
 const WRITES = new Map([
   ["/api/booking-sms/claim", new Set(["POST"])],
   ["/api/booking-sms/result", new Set(["POST"])],
+  ["/api/booking-sms/retry", new Set(["POST"])],
   ["/api/sms-templates", new Set(["POST", "PUT", "DELETE"])],
   ["/api/sms-settings", new Set(["PUT"])],
   ...[

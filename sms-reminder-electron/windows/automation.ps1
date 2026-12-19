@@ -55,6 +55,10 @@ function Foreground($Window, [switch]$WaitForRecall) {
   Assert-Focus $Window
 }
 function Test-AppFocus($Window) {
+  if ($script:bookingConfirmationActive) {
+    $handle=[IntPtr]$Window.Current.NativeWindowHandle
+    if ($handle -ne [IntPtr]::Zero -and [LukNative]::GetForegroundWindow() -ne $handle) {return $false}
+  }
   $focus = $AE::FocusedElement
   return $null -ne $focus -and $focus.Current.ProcessId -eq $Window.Current.ProcessId
 }
@@ -258,6 +262,8 @@ function Compose-Sms($Request) {
   if ([string]$Request.phone -notmatch '\d') {throw 'Missing phone number.'}
   if ([string]::IsNullOrWhiteSpace([string]$Request.message)) {throw 'The template message is empty.'}
   $bookingConfirmation = $Request.bookingConfirmation -eq $true
+  $script:bookingConfirmationActive = $bookingConfirmation
+  $script:bookingMessageStarted = $false
   $strictFocus = $Request.dailyRecall -eq $true -or $bookingConfirmation
   foreach ($old in @(Windows '(?i)Phone Link|Your Phone|Liên kết Điện thoại')) {Close-Window $old}
   Start-Sleep -Milliseconds 2000
@@ -304,6 +310,9 @@ function Compose-Sms($Request) {
       $field=Focus-MessageInput $window $field
       if ($null -eq $field) {throw 'Phone Link lost the compose input focus. No SMS sent.'}
       Assert-Focus $window
+      # From this point, the booking message may exist in Phone Link. Any
+      # subsequent failure needs review before another send attempt.
+      if ($bookingConfirmation) { $script:bookingMessageStarted = $true }
       Paste $window ([string]$Request.message)
       $until = [DateTime]::UtcNow.AddSeconds(3)
       do {
@@ -427,6 +436,8 @@ function Open-Patient($Request) {
   return @{ok=$true;mode='view-patient';patNum=$patNum}
 }
 
+$script:bookingConfirmationActive = $false
+$script:bookingMessageStarted = $false
 try {
   $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
   switch ($request.action) {
@@ -443,6 +454,9 @@ try {
   $result | ConvertTo-Json -Depth 8 -Compress | Write-Output
   exit 0
 } catch {
-  @{ok=$false;error=$_.Exception.Message} | ConvertTo-Json -Compress | Write-Output
+  $message=$_.Exception.Message
+  $safeToRetryBooking=$script:bookingConfirmationActive -and -not $script:bookingMessageStarted -and
+    $message -match 'Could not verify Phone Link focus while|Focus moved outside the target app|Phone Link lost .*focus'
+  @{ok=$false;error=$message;safeToRetryBooking=$safeToRetryBooking} | ConvertTo-Json -Compress | Write-Output
   exit 1
 }

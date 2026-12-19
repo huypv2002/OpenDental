@@ -88,15 +88,16 @@ class WindowsAdapter {
             }
           } catch {}
         }
-        if (code !== 0 || !result?.ok)
-          finish(
-            new Error(
+        if (code !== 0 || !result?.ok) {
+          const error = new Error(
               result?.error ||
                 errors.trim().slice(-1200) ||
                 "Windows automation did not return a successful result.",
-            ),
           );
-        else finish(null, result);
+          if (payload.bookingConfirmation === true && result?.safeToRetryBooking === true)
+            error.safeToRetryBooking = true;
+          finish(error);
+        } else finish(null, result);
       });
       child.stdin.on("error", (error) => finish(error));
       child.stdin.end(JSON.stringify(payload));

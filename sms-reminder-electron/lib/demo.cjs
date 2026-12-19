@@ -3,6 +3,11 @@ class DemoBridge {
   constructor(model) {
     this.model = model;
     this.logs = [];
+    const bookingDate = this.model.addDays(this.model.clinicClock().date, 3);
+    this.bookingSmsRows = [
+      { AptNum: 8007, AptDateTime: `${bookingDate} 09:30:00`, PhoneLastFour: "1007", Status: "submitted" },
+      { AptNum: 8008, AptDateTime: `${bookingDate} 10:00:00`, PhoneLastFour: "1008", Status: "needs-review" },
+    ];
     this.settings = {
       review_link: "https://example.com/review",
       holiday_events: JSON.stringify(model.HOLIDAYS),
@@ -78,9 +83,12 @@ class DemoBridge {
   async request(method, path, params = {}, body = {}) {
     await new Promise((r) => setTimeout(r, 90));
     if (path === "/health") return { status: "ok" };
-    if (path === "/api/booking-sms") return { enabled: true, rows: [
-      { AptNum: 8007, AptDateTime: `${this.model.addDays(this.model.clinicClock().date, 3)} 09:30:00`, PhoneLastFour: "1007", Status: "submitted" },
-    ] };
+    if (path === "/api/booking-sms") return { enabled: true, rows: this.bookingSmsRows };
+    if (path === "/api/booking-sms/retry" && body.confirmedNotSent === true) {
+      const row = this.bookingSmsRows.find(item => item.AptNum === body.aptNum && item.Status === "needs-review");
+      if (row) row.Status = "retry-wait";
+      return { status: "retry-wait" };
+    }
     if (path === "/api/sms-templates/init") return {};
     if (path === "/api/sms-templates") {
       if (method === "GET")
