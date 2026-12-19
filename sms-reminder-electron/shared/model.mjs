@@ -12,6 +12,7 @@ export const TABS = [
 ];
 export const CATEGORIES = [
   "appointment",
+  "manual_appointment",
   "recall",
   "treatment",
   "review_google",
@@ -50,6 +51,7 @@ export const DEFAULTS = {
   treatment_statuses: "1",
   time_zone: "America/Chicago",
   workstation_mode: "auto",
+  booking_sms_worker: false,
   dry_run: false,
   scheduler_enabled: true,
 };

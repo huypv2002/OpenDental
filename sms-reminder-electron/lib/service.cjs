@@ -1,8 +1,8 @@
 const { randomUUID } = require("node:crypto");
 const { lookupLegacyRecall } = require("./recall-lookup.cjs");
 class SmsService {
-  constructor({ store, bridge, windows, model, machine, emit, demo = false }) {
-    Object.assign(this, { store, bridge, windows, model, machine, emit, demo });
+  constructor({ store, bridge, windows, model, machine, emit, demo = false, bookingSmsAvailable = process.platform === "win32" }) {
+    Object.assign(this, { store, bridge, windows, model, machine, emit, demo, bookingSmsAvailable });
     // Upgrade keys written by the first Electron build, which retained +1 prefixes.
     let migrated = false;
     for (const [key, entry] of Object.entries(store.state.ledger)) {
@@ -26,6 +26,7 @@ class SmsService {
     this.library = { templates: {}, countries: {} };
     this.smsSettings = {};
     this.activeSchedule = "";
+    this.bookingPollAfter = 0;
   }
   get config() {
     return {
@@ -313,10 +314,55 @@ class SmsService {
       this.notify();
     }
   }
-  async compose(row, category = "appointment", loggable = true, testOnly = false) {
+  async upcomingAppointments(patNum, aptNum) {
+    if (!Number.isSafeInteger(patNum) || patNum < 1 ||
+        (aptNum != null && (!Number.isSafeInteger(aptNum) || aptNum < 1))) {
+      throw new Error("Select a valid patient and appointment.");
+    }
+    const data = await this.bridge.request("GET", "/api/admin/appointments", {
+      patNum, aptNum, upcoming: "1", limit: aptNum ? 1 : 300,
+    });
+    if (data.upcoming !== true)
+      throw new Error("Update SERVER Bridge before selecting upcoming appointments.");
+    return data.appointments;
+  }
+  async previewUpcoming({ patNum, aptNum, dateTime, templateKey }) {
+    const appointments = await this.upcomingAppointments(patNum, aptNum);
+    const appointment = appointments.find(row =>
+      Number(row.PatNum) === patNum && Number(row.AptNum) === aptNum);
+    if (!appointment || appointment.AptDateTime !== dateTime)
+      throw new Error("The appointment has changed or is no longer upcoming. Choose an appointment again.");
+    if (!Object.keys(this.library.templates.manual_appointment || {}).length) await this.templates();
+    const row = this.rowWithTemplate({ ...appointment, _Kind: "patient", _TemplateKey: templateKey }, "manual_appointment");
+    const phone = this.model.phoneFor(row);
+    if (!phone) throw new Error("This patient has no valid Wireless phone number.");
+    if (!/\{date(?:_full|_short)?\}/.test(row._TemplateText) ||
+        !/\{time(?:_lower)?\}/.test(row._TemplateText)) {
+      throw new Error("The appointment reminder template must include both a date and a time.");
+    }
+    return { row, phone, message: this.model.renderMessage(this.config, row, row._TemplateText, this.today) };
+  }
+  async compose(row, category = "appointment", loggable = true, testOnly = false, reviewed) {
     return this.exclusive(async () => {
       if (!Object.keys(this.library.templates).length) await this.templates();
-      const prepared = this.rowWithTemplate(row, category);
+      let prepared, phone, message;
+      if (category === "manual_appointment") {
+        if (!reviewed) throw new Error("Preview the upcoming appointment reminder first.");
+        const fresh = await this.previewUpcoming({
+          patNum: Number(row.PatNum),
+          aptNum: Number(row.AptNum),
+          dateTime: row.AptDateTime,
+          templateKey: row._TemplateKey,
+        });
+        if (fresh.phone !== reviewed.phone || fresh.message !== reviewed.message)
+          throw new Error("The phone number or message has changed. Preview the reminder again.");
+        ({ row: prepared, phone, message } = fresh);
+        loggable = true;
+      } else {
+        prepared = this.rowWithTemplate(row, category);
+        phone = this.model.phoneFor(prepared);
+        message = this.model.renderMessage(this.config, prepared, prepared._TemplateText, this.today);
+      }
       if (
         !testOnly &&
         this.model.hasAppointmentFields(prepared._TemplateText) &&
@@ -325,15 +371,8 @@ class SmsService {
         throw new Error(
           "This template needs appointment date/time. No current appointment was found.",
         );
-      const phone = this.model.phoneFor(prepared);
       if (!this.model.digits(phone))
         throw new Error("This patient has no Wireless phone number.");
-      const message = this.model.renderMessage(
-        this.config,
-        prepared,
-        prepared._TemplateText,
-        this.today,
-      );
       await this.windows.run({
         action: "sms",
         mode: "draft",
@@ -598,6 +637,46 @@ class SmsService {
         this.notify();
       }
     }
+    await this.pollBookingSms();
+  }
+  async pollBookingSms() {
+    if (this.demo || !this.bookingSmsAvailable || !this.config.booking_sms_worker || !this.config.api_token ||
+        this.model.isFD2(this.config, this.machine) || Date.now() < this.bookingPollAfter ||
+        this.busy || this.monitorBusy || this.store.state.pendingDraft) return;
+    this.bookingPollAfter = Date.now() + 15000;
+    try {
+      await this.exclusive(async () => {
+        if (this.store.state.bookingSmsResult) await this.syncBookingSms();
+        const { job } = await this.bridge.request("POST", "/api/booking-sms/claim");
+        if (!job) return;
+        const { token, Phone: phone, AptDateTime: dateTime } = job;
+        const date = this.model.formatDate(dateTime);
+        const time = this.model.formatTime(dateTime);
+        let status = "needs-review";
+        try {
+          if (!date || !time || !/^\d{10}$/.test(phone))
+            throw new Error("Invalid appointment date, time, or phone number.");
+          const { clinic_name, clinic_phone } = this.config;
+          const message = `${clinic_name}: Your appointment is confirmed for ${date} at ${time} Central Time. If you need to change it, please call ${clinic_phone}.`;
+          const result = await this.windows.run({ action: "sms", mode: "send", bookingConfirmation: true, phone, message });
+          if (result.status === "submitted") status = "submitted";
+        } catch (error) {
+          this.activity(`Booking #${job.AptNum}: Phone Link needs review. ${error.message}`);
+        }
+        this.store.state.bookingSmsResult = { token, status };
+        this.store.saveState();
+        this.activity(`Booking #${job.AptNum}: confirmation SMS ${status}.`);
+        await this.syncBookingSms();
+      });
+    } catch (error) {
+      this.activity(`Online booking SMS queue: ${error.message}`);
+      this.bookingPollAfter = Date.now() + 60000;
+    }
+  }
+  async syncBookingSms() {
+    await this.bridge.request("POST", "/api/booking-sms/result", {}, this.store.state.bookingSmsResult);
+    this.store.state.bookingSmsResult = null;
+    this.store.saveState();
   }
   async resetOrMark(rows, sent) {
     if (this.busy || this.monitorBusy || this.store.state.pendingDraft)

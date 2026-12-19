@@ -54,6 +54,7 @@ function fixture(options = {}) {
     machine: options.machine || "R5",
     emit: (e) => events.push(e),
     demo: options.demo || false,
+    bookingSmsAvailable: options.bookingSmsAvailable ?? true,
   });
   service.library = {
     templates: {
@@ -61,6 +62,7 @@ function fixture(options = {}) {
         US: "Hello {first_name}, {relative_day} at {time_lower}.",
         "6M RECALL - EN": "6M Recall {first_name}",
       },
+      manual_appointment: { US: "Hi {first_name}, your appointment is {date} at {time}." },
       recall: { US: "Recall {first_name}" },
       treatment: { US: "Treatment {first_name}" },
       holiday_birthday: { US_HOLIDAY: "Happy {holiday_name}" },
@@ -85,6 +87,109 @@ async function using(options, fn) {
     f.cleanup();
   }
 }
+test("manual upcoming reminder selects one appointment, rechecks it, and logs only after staff confirmation", async () => {
+  const patNum = 101;
+  const appointments = [
+    row(1, { PatNum: patNum, AptDateTime: "2099-01-02 09:00:00" }),
+    row(2, { PatNum: patNum, AptDateTime: "2099-01-05 15:30:00" }),
+  ];
+  let current = appointments[1];
+  await using({
+    request(method, route, params) {
+      if (route === "/api/admin/appointments") {
+        assert.equal(params.patNum, patNum);
+        assert.equal(params.upcoming, "1");
+        return { upcoming: true, appointments: params.aptNum ? [current].filter(Boolean) : appointments };
+      }
+      assert.equal(route, "/api/sms-reminders/patient-log");
+      assert.equal(method, "POST");
+      return {};
+    },
+  }, async ({ service, native, requests }) => {
+    assert.equal((await service.upcomingAppointments(patNum)).length, 2);
+    const selection = { patNum, aptNum: 2, dateTime: current.AptDateTime, templateKey: "US" };
+    const preview = await service.previewUpcoming(selection);
+    assert.match(preview.message, /01\/05\/2099 at 3:30 PM/);
+    assert.equal(native.length, 0);
+
+    current = { ...appointments[1], AptDateTime: "2099-01-05 16:15:00" };
+    await assert.rejects(service.compose(preview.row, "manual_appointment", true, false, preview), /appointment has changed/i);
+    current = { ...appointments[1], WirelessPhone: "2815550102" };
+    await assert.rejects(service.compose(preview.row, "manual_appointment", true, false, preview), /phone number or message has changed/i);
+    current = null;
+    await assert.rejects(service.compose(preview.row, "manual_appointment", true, false, preview), /no longer upcoming/i);
+    current = { ...appointments[1], WirelessPhone: "", HmPhone: "2815550102" };
+    await assert.rejects(service.previewUpcoming(selection), /no valid Wireless phone/i);
+    assert.equal(native.length, 0);
+
+    current = appointments[1];
+    const draft = await service.compose(preview.row, "manual_appointment", true, false, preview);
+    assert.equal(native.length, 1);
+    assert.equal(native[0].mode, "draft");
+    assert.equal(native[0].message, preview.message);
+    assert.equal(requests.filter(r => r.method === "POST").length, 0);
+    await service.confirmDraft(draft.id, true);
+    assert.equal(requests.at(-1).route, "/api/sms-reminders/patient-log");
+    assert.equal(requests.at(-1).body.message, preview.message);
+    assert.equal(model.pickTemplate(service.library.templates, current, "appointment"), "US");
+  });
+});
+test("manual upcoming reminders reject a Bridge that cannot filter upcoming appointments", async () => {
+  await using({ request: () => ({ appointments: [row()] }) }, async ({ service }) => {
+    await assert.rejects(service.upcomingAppointments(101), /Update SERVER Bridge/);
+  });
+});
+test("the R5 worker submits the booked date and time and retries only a lost status update", async () => {
+  let claims = 0, resultAttempts = 0;
+  const job = { AptNum: 91, AptDateTime: "2099-01-05 15:30:00", Phone: "2815550100", token: "claim-91" };
+  await using({
+    config: { booking_sms_worker: true },
+    request(method, route, _params, body) {
+      if (route.endsWith("/claim")) return { job: ++claims === 1 ? job : null };
+      assert.equal(route, "/api/booking-sms/result");
+      assert.deepEqual(body, { token: job.token, status: "submitted" });
+      if (++resultAttempts === 1) throw new Error("connection lost after sending");
+      return { status: body.status };
+    },
+    native: () => ({ status: "submitted" }),
+  }, async ({ service, store, native }) => {
+    await service.tick();
+    assert.equal(native.length, 1);
+    assert.equal(native[0].bookingConfirmation, true);
+    assert.equal(native[0].mode, "send");
+    assert.equal(native[0].phone, job.Phone);
+    assert.match(native[0].message, /01\/05\/2099 at 3:30 PM Central Time/);
+    assert.deepEqual(store.state.bookingSmsResult, { token: job.token, status: "submitted" });
+    service.bookingPollAfter = 0;
+    await service.tick();
+    assert.equal(native.length, 1);
+    assert.equal(resultAttempts, 2);
+    assert.equal(store.state.bookingSmsResult, null);
+  });
+});
+test("booking SMS pauses during a staff draft and leaves uncertain Phone Link attempts for review", async () => {
+  const job = { AptNum: 92, AptDateTime: "2099-01-05 15:30:00", Phone: "2815550100", token: "claim-92" };
+  const options = {
+    config: { booking_sms_worker: true },
+    request: (_method, route) => route.endsWith("/claim") ? { job } : {},
+    native: () => { throw new Error("Phone Link confirmation timed out"); },
+  };
+  await using(options, async ({ service, store, requests, native }) => {
+    store.state.pendingDraft = { id: "manual" };
+    await service.tick();
+    assert.equal(requests.length, 0);
+    store.state.pendingDraft = null;
+    await service.tick();
+    assert.equal(native.length, 1);
+    assert.deepEqual(requests.at(-1).body, { token: job.token, status: "needs-review" });
+  });
+  for (const variant of [{ demo: true }, { machine: "FD2" }, { bookingSmsAvailable: false }]) {
+    await using({ ...options, ...variant }, async ({ service, requests }) => {
+      await service.tick();
+      assert.equal(requests.length, 0);
+    });
+  }
+});
 test("clinic clock follows Houston DST instead of the Mac/Windows host zone", () => {
   assert.deepEqual(model.clinicClock(new Date("2026-07-10T16:00:00Z")), {
     date: "2026-07-10",

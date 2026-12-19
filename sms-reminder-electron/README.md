@@ -14,7 +14,7 @@ cd sms-reminder-electron
 npm ci
 ```
 
-The two BAT files are in `sms-reminder-electron/windows/`. Run scheduler-off.bat, then scheduler-on.bat as Administrator. Keep Sysinternals Autologon64.exe in that windows folder or its parent sms-reminder-electron folder. Select Y for Appointment + 6M Recall monitoring.
+The two BAT files are in `sms-reminder-electron/windows/`. Run the new scheduler-on.bat as Administrator while signed in on R5. Select Y to also start daily Appointment + 6M Recall monitoring.
 
 The task runs the local node_modules/electron/dist/electron.exe with the absolute source app path (quoted for spaces). It does not need a packaged LUK Dental SMS Electron.exe or a ZIP. npm ci is only required when dependencies have not been installed or the lockfile changes. Keep the checkout in its installed location; rerun BAT on after moving it. Machine runtime JSON/flags/logs stay beside the BAT, outside node_modules. Existing AppData credentials and ledgers are reused.
 
@@ -34,11 +34,13 @@ The package needs no Python or Node installation. Phone Link/Open Dental integra
 
 ## Scheduler on R5
 
-The Monitoring tab exposes four times: enable auto-login (`08:59`), restart (`09:00`), open tool (`10:55`) and lock (`12:05`). These Windows task times use **the Windows time zone**. The app's reminder time uses the configured **clinic time zone**. Set R5 to Houston/Central time so the two agree.
+For **online booking confirmations**, deploy WordPress 0.1.193+ and the matching Bridge and SMS Electron 1.0.17+. Set `BOOKING_SMS_ENABLED=true` on SERVER and enable **Online booking SMS on R5** in Settings on the paired Windows workstation. Confirm the correct sender in Phone Link with an internal test booking before enabling the live worker. The app polls while open, independent of daily Monitoring. Keep Windows signed in, unlocked and awake, Phone Link paired, and the app running after reboots. Check existing scheduled Lock Screen and restart actions before relying on unattended sending outside office hours. If the app cannot verify a submission, find it under **Logs → Online booking confirmations** and check Phone Link before any manual follow-up.
 
-Disable the existing Python scheduler on R5 before enabling Electron tasks. From the packaged app choose **Set up Windows scheduler**, select the official Microsoft Sysinternals `Autologon64.exe`, and follow the Administrator/password prompt. Use the real Windows password, not the Hello PIN. Electron does not store the Windows password in its JSON configuration.
+Run **scheduler-on.bat** as Administrator on R5, or choose **Monitoring → Set up 24/7 startup**. The installer removes the old Electron restart, lock, auto-login timer and obsolete Recall tasks. It starts the app immediately and registers one startup task for Windows sign-in plus a daily backup time (10:55 by default). The daily reminder and Recall send time remains an app setting, normally 11:00 Houston time. Choose Y to start daily monitoring with the app.
 
-New task prefix: `LUK Dental SMS Electron`. Existing Python tasks are not deleted. Startup argument: `--start-reminder-monitoring`. Only one Electron instance is allowed per workstation. Password changes require rerunning scheduler setup, as with the Python tool.
+The task runs under the signed-in Windows account and does not request or configure Windows credentials. If Windows restarts for another reason, the app starts after that user signs in. Setup also disables the known restart and lock tasks from older LUK SMS tools if present. Other legacy schedules should be checked separately to avoid running two daily reminder senders.
+
+Use **scheduler-off.bat** only to remove app startup and stop scheduled daily monitoring. Automatic booking confirmations are controlled separately in **Settings → Online booking SMS on R5**.
 
 Scheduler task diagnostics persist to `scheduler-run.log` beside the EXE. App activity diagnostics persist to a separate `scheduler-run.log` in the settings folder (Settings → Open settings folder). The deployment also includes scheduler-on.bat, scheduler-off.bat and setup-scheduler-tasks.ps1 entrypoints.
 
@@ -109,9 +111,9 @@ Recall uses the existing DB templates named `6M RECALL - EN`, `6M RECALL - ES`, 
 
 The target service date is exactly six calendar months earlier: October 23 selects April 23. Each patient/service date gets at most one Recall attempt even with multiple qualifying codes. Existing appointments and newer services do not exclude the patient. Bridge reservation, local ledger and pending log sync preserve duplicate protection.
 
-Upgrade: close the old app, extract the full v1.0.6 ZIP into a permanent folder, run the new scheduler-off.bat then scheduler-on.bat as Administrator under the R5 account. Both remove the obsolete separate Daily Recall task from v1.0.5. Old AppData settings and dispatch ledgers are preserved; the deprecated Recall-only send time is ignored. The package contains no Recall-only scheduler BAT files. Bridge needs calendar-6-month-v2 (82bc316 or later).
+Upgrade: close the old app, extract the full v1.0.6 ZIP into a permanent folder, run the current scheduler-on.bat as Administrator under the R5 account. It removes the obsolete separate Daily Recall task and migrates the former restart/lock schedules. Old AppData settings and dispatch ledgers are preserved; the deprecated Recall-only send time is ignored. The package contains no Recall-only scheduler BAT files. Bridge needs calendar-6-month-v2 (82bc316 or later).
 
-Default Windows tasks open the app at 10:55 for the configured 11:00 clinic send time. Windows task times follow the workstation zone; sending follows America/Chicago by default. The app sends within 30 minutes of the send time, with no late catch-up. R5 must be signed in/unlocked with Phone Link ready. The existing auto-login/restart/lock tasks stay shared. FD2 stays manual.
+Default Windows tasks open the app at 10:55 for the configured 11:00 clinic send time. Windows task times follow the workstation zone; sending follows America/Chicago by default. The app sends within 30 minutes of the send time, with no late catch-up. R5 must be signed in/unlocked with Phone Link ready. The 24/7 scheduler removes the legacy Electron auto-login timer, restart and lock tasks. FD2 stays manual.
 
 Source/unit/demo UI and package validation do not prove native Windows task execution or actual SMS delivery on R5.
 

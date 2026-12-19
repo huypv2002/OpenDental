@@ -149,7 +149,7 @@ async function start() {
   await window.loadFile(path.join(__dirname, "renderer/index.html"));
   service.activity(`Electron ${app.getVersion()} started on ${service.machine}; ${demo ? "demo" : "real SMS"} mode. Clinic zone: ${store.config.time_zone}.`);
   timer = setInterval(
-    () => service.tick().catch((e) => service.activity(e.message)),
+    () => { if (!updateInstalling) service.tick().catch((e) => service.activity(e.message)); },
     15000,
   );
   setTimeout(() => { monitoringArgsReady = true; drainMonitoringArgs().catch(e => service.activity(e.message)); }, 2000);
@@ -226,19 +226,16 @@ function publicConfig() {
   const { api_token, ...config } = store.config;
   return { ...config, api_token_present: !!api_token };
 }
-const schedulerFields = { enableLogin: "ENABLE_LOGIN_TIME", restart: "RESTART_TIME", startTool: "START_TOOL_TIME", lock: "LOCK_TIME" };
 function schedulerBatPath() {
   return path.join(app.isPackaged ? path.dirname(process.execPath) : path.join(__dirname, "windows"), "scheduler-on.bat");
 }
 function readSchedulerTimes() {
-  const times = { enableLogin: "08:59", restart: "09:00", startTool: "10:55", lock: "12:05", ...store.state.schedulerTimes };
+  const times = { startTool: store.state.schedulerTimes?.startTool || "10:55" };
   const file = schedulerBatPath();
   if (!demo && fs.existsSync(file)) {
     const text = fs.readFileSync(file, "utf8");
-    for (const [key, variable] of Object.entries(schedulerFields)) {
-      const match = text.match(new RegExp(`^set "${variable}=(\\d{2}:\\d{2})"`, "im"));
-      if (match) times[key] = match[1];
-    }
+    const match = text.match(/^set "START_TOOL_TIME=(\d{2}:\d{2})"/im);
+    if (match) times.startTool = match[1];
   }
   return times;
 }
@@ -269,6 +266,9 @@ function saveConfig(input) {
   new Intl.DateTimeFormat("en", { timeZone: next.time_zone });
   if (!["auto", "r5", "fd2"].includes(next.workstation_mode))
     throw new Error("Invalid workstation mode.");
+  if (typeof next.booking_sms_worker !== "boolean" ||
+      (next.booking_sms_worker && !demo && (process.platform !== "win32" || model.isFD2(next, service.machine))))
+    throw new Error("Online booking confirmations require a Windows R5 workstation.");
   for (const [key, min, max] of [
     ["reminder_days_ahead", 0, 30],
     ["recall_months", 1, 60],
@@ -323,13 +323,11 @@ async function dispatch(action, p, resources) {
       return publicConfig();
     }
     case "scheduler-times": {
-      for (const key of ["enableLogin", "restart", "startTool", "lock"])
-        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(p[key])) throw new Error("Scheduler times must use HH:MM.");
-      store.state.schedulerTimes = Object.fromEntries(["enableLogin", "restart", "startTool", "lock"].map(k => [k, p[k]]));
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(p.startTool)) throw new Error("Daily startup time must use HH:MM.");
+      store.state.schedulerTimes = { startTool: p.startTool };
       if (!demo && fs.existsSync(schedulerBatPath())) {
         let text = fs.readFileSync(schedulerBatPath(), "utf8");
-        for (const [key, variable] of Object.entries(schedulerFields))
-          text = text.replace(new RegExp(`^set "${variable}=\\d{2}:\\d{2}"`, "im"), `set "${variable}=${p[key]}"`);
+        text = text.replace(/^set "START_TOOL_TIME=\d{2}:\d{2}"/im, `set "START_TOOL_TIME=${p.startTool}"`);
         fs.writeFileSync(schedulerBatPath(), text);
       }
       store.saveState();
@@ -421,6 +419,14 @@ async function dispatch(action, p, resources) {
           )
         ).history || []
       );
+    case "booking-sms-history":
+      return service.bridge.request("GET", "/api/booking-sms");
+    case "upcoming-appointments":
+      return service.upcomingAppointments(p.patNum);
+    case "preview-upcoming-reminder":
+      return service.previewUpcoming(p);
+    case "compose-upcoming-reminder":
+      return service.compose(p.row, "manual_appointment", true, false, p);
     case "compose":
       return service.compose(p.row, p.category, p.loggable !== false, p.testOnly === true && p.loggable === false);
     case "confirm-draft":
@@ -542,9 +548,9 @@ async function dispatch(action, p, resources) {
 async function scheduler(p, resources) {
   if (demo || process.platform !== "win32" || !app.isPackaged)
     throw new Error("Scheduler setup requires the packaged Windows app.");
-  if (service.busy || service.monitoring || service.recallMonitoring || store.state.pendingDraft)
+  if (service.busy || service.monitorBusy || store.state.pendingDraft)
     throw new Error(
-      "Finish jobs and stop Monitoring before setting up Windows tasks.",
+      "Finish the current job or draft before setting up Windows tasks.",
     );
   if (!["on", "off"].includes(p.mode))
     throw new Error("Invalid scheduler action.");
@@ -552,18 +558,10 @@ async function scheduler(p, resources) {
     throw new Error("Configure automatic tasks on R5. FD2 uses manual drafts.");
   const config = { mode: p.mode, exe: process.execPath, autoStartReminder: p.autoStartReminder !== false };
   if (p.mode === "on") {
-    for (const key of ["enableLogin", "restart", "startTool", "lock"]) {
-      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(p[key]))
-        throw new Error("Scheduler times must use HH:MM.");
-      config[key] = p[key];
-    }
-    const picked = await dialog.showOpenDialog(window, {
-      title: "Select Microsoft Sysinternals Autologon64.exe",
-      properties: ["openFile"],
-      filters: [{ name: "Autologon", extensions: ["exe"] }],
-    });
-    if (picked.canceled) return { cancelled: true };
-    config.autologon = picked.filePaths[0];
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(p.startTool))
+      throw new Error("Daily startup time must use HH:MM.");
+    config.startTool = p.startTool;
+    config.runAsUser = process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${os.userInfo().username}` : os.userInfo().username;
   }
   const choice = await dialog.showMessageBox(window, {
     type: "warning",
@@ -572,10 +570,10 @@ async function scheduler(p, resources) {
     cancelId: 0,
     message:
       p.mode === "on"
-        ? "Create daily auto-login, restart, monitoring and lock tasks?"
+        ? "Set up 24/7 app startup and remove the old restart and lock tasks?"
         : "Remove Electron scheduler tasks?",
     detail:
-      "This opens an Administrator prompt. Use the real Windows password. Disable the old Python scheduler before enabling this scheduler. Times use the Windows time zone.",
+      "This opens an Administrator prompt. The app starts at Windows sign-in and at the daily backup time in the Windows time zone.",
   });
   if (choice.response !== 1) return { cancelled: true };
   const configPath = path.join(store.dir, "scheduler-setup.json");

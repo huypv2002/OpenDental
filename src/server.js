@@ -36,7 +36,8 @@ import {
   loginAdminAccount,
   saveAdminAccount
 } from './adminAuth.js';
-import { createBooking, parseBookingBody } from './bookings.js';
+import { createBooking, parseBookingBody, clinicNowParts } from './bookings.js';
+import { claimBookingSms, ensureBookingSmsTable, finishBookingSms, listBookingSms } from './bookingSms.js';
 import { sendBookingEmails } from './email.js';
 import { saveBookingFiles } from './files.js';
 import {
@@ -422,6 +423,35 @@ app.post('/api/bookings', requireApiToken, async (req, res, next) => {
     }
     data.email = email;
     res.json({ ok: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/booking-sms/claim', requireApiToken, async (_req, res, next) => {
+  try {
+    if (!config.bookingSmsEnabled) return res.json({ ok: true, data: { job: null } });
+    await ensureBookingSmsTable(pool);
+    res.json({ ok: true, data: await claimBookingSms(pool, clinicNowParts().dateTime) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/booking-sms/result', requireApiToken, async (req, res, next) => {
+  try {
+    await ensureBookingSmsTable(pool);
+    res.json({ ok: true, data: await finishBookingSms(pool, req.body ?? {}) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get('/api/booking-sms', requireApiToken, async (_req, res, next) => {
+  try {
+    if (!config.bookingSmsEnabled) return res.json({ ok: true, data: { enabled: false, rows: [] } });
+    await ensureBookingSmsTable(pool);
+    res.json({ ok: true, data: { enabled: true, ...await listBookingSms(pool) } });
   } catch (error) {
     next(error);
   }

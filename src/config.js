@@ -53,6 +53,7 @@ export const config = {
     busyAptStatuses: csvIntsEnv('BUSY_APT_STATUSES', '1')
   },
   writesEnabled: (process.env.ENABLE_OPEN_DENTAL_WRITES ?? 'false').toLowerCase() === 'true',
+  bookingSmsEnabled: (process.env.BOOKING_SMS_ENABLED ?? 'false').toLowerCase() === 'true',
   corsOrigins: csvStringsEnv('CORS_ORIGINS', 'https://lukdental.us'),
   email: {
     enabled: (process.env.SEND_EMAILS ?? 'false').toLowerCase() === 'true',

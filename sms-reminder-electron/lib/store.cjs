@@ -12,6 +12,7 @@ class Store {
       ledger: {},
       outbox: [],
       pendingDraft: null,
+      bookingSmsResult: null,
       columns: {},
     });
   }

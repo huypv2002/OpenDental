@@ -22,6 +22,7 @@ try {
   $report.bridge=@{connected=($health.ok -eq $true);url=$config.bridge_url;clinicTimeZone=$config.time_zone;sendTime=$config.scheduled_send_time;workstationMode=$config.workstation_mode}
 } catch { $report.bridge=@{connected=$false;error=$_.Exception.Message} }
 if (@($report.tasks | Where-Object {$_.name -notlike 'LUK Dental SMS Electron*' -and $_.state -ne 'Disabled'}).Count -gt 0) {$report.issues+='Old Python tasks are still enabled. Check before enabling Electron monitoring.'}
+if (@($report.tasks | Where-Object {$_.name -match ' - (Daily Restart|Lock Screen|Screen Off)$' -and $_.state -ne 'Disabled'}).Count -gt 0) {$report.issues+='A legacy restart or lock task is still enabled. Check it before 24/7 SMS.'}
 if ($report.phoneLink.Count -eq 0) {$report.issues+='Phone Link is not running.'}
 $file=Join-Path $AppDir 'r5-check-result.json'
 $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $file -Encoding UTF8

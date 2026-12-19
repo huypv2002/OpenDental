@@ -10,7 +10,7 @@ const originalPatient = {
   Birthdate: '1990-01-02', WirelessPhone: '(202)555-0111', HmPhone: '', WkPhone: ''
 };
 
-function harness(t, { patients = [originalPatient], appointments = [], lockAcquired = 1 } = {}) {
+function harness(t, { patients = [originalPatient], appointments = [], lockAcquired = 1, smsEnabled = false } = {}) {
   const statements = [];
   const events = [];
   const input = parseBookingBody({
@@ -38,20 +38,44 @@ function harness(t, { patients = [originalPatient], appointments = [], lockAcqui
       if (sql.includes('SELECT PatFieldNum')) return [[]];
       if (sql.includes('INSERT INTO patient')) return [{ insertId: 2000 }];
       if (sql.includes('INSERT INTO appointment')) return [{ insertId: 5000 }];
+      if (sql.includes('INSERT INTO luk_booking_sms')) { events.push('queue SMS'); return [{ affectedRows: 1 }]; }
       if (sql.includes('UPDATE patient SET Guarantor') || sql.includes('INSERT INTO patfield') || sql.includes('INSERT INTO apptfield')) return [{ affectedRows: 1 }];
       throw new Error(`Unexpected transaction query: ${sql}`);
     }
   };
   t.mock.method(pool, 'getConnection', async () => connection);
   t.mock.method(pool, 'execute', async (sql) => {
+    if (sql.includes('CREATE TABLE IF NOT EXISTS luk_booking_sms')) return [{}];
     if (sql.includes('FROM appointment') || sql.includes('FROM schedule')) return [[]];
     throw new Error(`Unexpected availability query: ${sql}`);
   });
   const writesEnabled = config.writesEnabled;
+  const bookingSmsEnabled = config.bookingSmsEnabled;
   config.writesEnabled = true;
-  t.after(() => { config.writesEnabled = writesEnabled; });
+  config.bookingSmsEnabled = smsEnabled;
+  t.after(() => {
+    config.writesEnabled = writesEnabled;
+    config.bookingSmsEnabled = bookingSmsEnabled;
+  });
   return { input, statements, events };
 }
+
+test('booking consent queues the exact saved appointment and form phone before commit', async t => {
+  const h = harness(t, { smsEnabled: true });
+  h.input.smsConsent = true;
+  const result = await createBooking(h.input);
+  const queued = h.statements.find(({ sql }) => sql.includes('INSERT INTO luk_booking_sms'));
+  assert.deepEqual(queued.values, [result.aptNum, result.patNum, `${h.input.date} ${h.input.time}:00`, '2025550111']);
+  assert.deepEqual(h.events, ['lock', 'begin', 'queue SMS', 'commit', 'unlock', 'release']);
+});
+
+test('booking without SMS consent still commits without queuing a text', async t => {
+  const h = harness(t, { smsEnabled: true });
+  assert.equal(h.input.smsConsent, false);
+  await createBooking(h.input);
+  assert.equal(h.statements.some(({ sql }) => sql.includes('luk_booking_sms')), false);
+  assert.ok(h.events.includes('commit'));
+});
 
 test('reuses the unique active name and DOB match over archived PatNum regardless of phone', async (t) => {
   const h = harness(t, { patients: [

@@ -131,15 +131,15 @@ function build() {
   ).join("");
   const pages = {
     dashboard: `${hero("LUK DENTAL", "SMS appointment reminders", "Review tomorrow's Open Dental appointments from the bridge, send reminder texts, and keep an audit log.", true)}<div class="banner" id="draft-banner" hidden></div><div class="stats">${["Appointments loaded", "Pending reminders", "Already sent", "Missing phone"].map((v, i) => `<div class="stat"><b id="stat-${i}">0</b><span>${v}</span></div>`).join("")}</div><div class="card toolbar"><label for="appointment-date">Reminder date</label><input id="appointment-date" type="date">${btn("refresh-dashboard", "Load appointments")}${btn("preview-dashboard", "Preview selected")}<span class="grow"></span>${btn("open-phone", "Open Phone Link")}${btn("test-sms", "Send test SMS", false, "data-send")}${btn("clear-dry-run", "Clear dry-run")}${btn("reset-dashboard", "Reset not sent")}${btn("mark-dashboard", "Mark sent")}${btn("test-dashboard", "Test selected (no send)", false, "data-send")}${btn("send-dashboard", "Send selected", true, "data-send")}${btn("send-all", "Send all not sent", true, "data-send")}</div>${search("dashboard", "Patient, phone, email, appointment #…")}${tableShell("dashboard")}`,
-    patient: `${hero("PATIENT SMS", "Manual patient messages", "Search any patient, choose a template, then fill a draft in Phone Link for staff to send.")}<div class="card toolbar"><label for="search-patient">Patient search</label><input type="search" id="search-patient" class="grow" placeholder="Patient, phone, email, #patient number…">${btn("refresh-patient", "Search")}${btn("preview-patient", "Preview selected")}${btn("test-patient", "Test selected (no send)", false, "data-send")}${btn("fd2-patient", "Create FD2 draft", false, "data-send")}${btn("compose-patient", "Fill selected draft", true, "data-send")}</div>${tableShell("patient")}`,
-    monitoring: `${hero("DAILY AUTOMATION", "SMS monitoring", "One daily schedule sends Appointment reminders and 6-month Recall for D1110 / D4341 / D4342, using patient-language DB templates.")}<div class="two-col"><div class="card"><h2 class="section-title">Daily Appointment + 6-month Recall monitoring</h2><div class="monitor-row"><span>Status</span><span class="monitor-state" id="monitor-state">Stopped</span><span>Workstation</span><span id="monitor-machine"></span><span>Reminder dates</span><span id="monitor-dates"></span><span>Send time</span><span id="monitor-time"></span><span>Behavior</span><span class="muted">Send pending reminders sequentially within 30 minutes after the configured time. Sent and needs-review records are skipped.</span></div><div class="toolbar">${btn("stop-monitoring", "Stop Monitoring")}${btn("start-monitoring", "Start Monitoring", true)}${btn("sync-logs", "Sync pending logs")}</div><div class="info" style="margin-top:16px">Stop finishes the current SMS operation and prevents the next patient from starting. Windows must remain signed in, paired with Phone Link, and unlocked while sending.</div></div><div class="card"><h2 class="section-title">Windows scheduler</h2><div class="scheduler-grid"><label>Enable auto-login<input type="time" id="scheduler-enable" value="08:59"></label><label>Restart Windows<input type="time" id="scheduler-restart" value="09:00"></label><label>Open tool<input type="time" id="scheduler-start" value="10:55"></label><label>Lock Windows<input type="time" id="scheduler-lock" value="12:05"></label></div><p class="muted">Task times follow the Windows time zone. Disable the old Python scheduler before enabling Electron tasks.</p><div class="toolbar">${btn("reload-scheduler-times", "Reload BAT times")}${btn("save-scheduler-times", "Save BAT times")}${btn("scheduler-off", "Disable scheduler")}<label><input type="checkbox" id="scheduler-auto-monitor" checked> Auto start Appointment + 6M Recall monitoring</label>${btn("scheduler-on", "Set up Windows scheduler", true)}</div></div></div><div class="card grow"><h2 class="section-title">Activity</h2><div id="activity" class="activity">Ready.</div></div>`,
+    patient: `${hero("PATIENT SMS", "Manual patient messages", "Search any patient, choose a template, then fill a draft in Phone Link for staff to send.")}<div class="card toolbar"><label for="search-patient">Patient search</label><input type="search" id="search-patient" class="grow" placeholder="Patient, phone, email, #patient number…">${btn("refresh-patient", "Search")}${btn("preview-patient", "Preview selected")}${btn("upcoming-reminder", "Remind upcoming appointment", false, "data-send")}${btn("test-patient", "Test selected (no send)", false, "data-send")}${btn("fd2-patient", "Create FD2 draft", false, "data-send")}${btn("compose-patient", "Fill selected draft", true, "data-send")}</div>${tableShell("patient")}`,
+    monitoring: `${hero("DAILY AUTOMATION", "SMS monitoring", "One daily schedule sends Appointment reminders and 6-month Recall for D1110 / D4341 / D4342, using patient-language DB templates.")}<div class="two-col"><div class="card"><h2 class="section-title">Daily Appointment + 6-month Recall monitoring</h2><div class="monitor-row"><span>Status</span><span class="monitor-state" id="monitor-state">Stopped</span><span>Workstation</span><span id="monitor-machine"></span><span>Reminder dates</span><span id="monitor-dates"></span><span>Send time</span><span id="monitor-time"></span><span>Behavior</span><span class="muted">Send pending reminders sequentially within 30 minutes after the configured time. Sent and needs-review records are skipped.</span></div><div class="toolbar">${btn("stop-monitoring", "Stop Monitoring")}${btn("start-monitoring", "Start Monitoring", true)}${btn("sync-logs", "Sync pending logs")}</div><div class="info" style="margin-top:16px">Stop finishes the current SMS operation and prevents the next patient from starting. Windows must remain signed in, paired with Phone Link, and unlocked while sending.</div></div><div class="card"><h2 class="section-title">Windows scheduler</h2><div class="scheduler-grid"><label>Daily backup startup<input type="time" id="scheduler-start" value="10:55"></label></div><p class="muted">The app also starts when this Windows user signs in. Keep Windows unlocked and Phone Link connected for 24/7 booking SMS.</p><div class="toolbar">${btn("reload-scheduler-times", "Reload BAT times")}${btn("save-scheduler-times", "Save BAT times")}${btn("scheduler-off", "Disable scheduler")}<label><input type="checkbox" id="scheduler-auto-monitor" checked> Auto start Appointment + 6M Recall monitoring</label>${btn("scheduler-on", "Set up 24/7 startup", true)}</div></div></div><div class="card grow"><h2 class="section-title">Activity</h2><div id="activity" class="activity">Ready.</div></div>`,
     recall: `${hero("RECALL SMS", "Recall follow-up", "Find patients due for recall. Look up patients by number or completed procedure date.")}<div class="card toolbar"><label>Recall after</label><input type="number" id="recall-months" min="1" max="60"><span>months</span><label>Procedure codes</label><input id="recall-codes" style="width:230px">${genericActions("recall", "Refresh recall list", "Fill selected template")}</div>${search("recall", "Patient, phone, email, code, patient #…", `${btn("history-recall", "View SMS history")}<label for="recall-visit-date">Code visit date</label><input type="date" id="recall-visit-date">`)}${tableShell("recall")}`,
     treatment: `${hero("TREATMENT", "Pending treatment SMS", "Find planned procedures before the miss window, with no future appointment.")}<div class="card"><div class="toolbar"><label>Procedure date before</label><input type="number" id="treatment-days" min="0" max="365"><span>days</span><label>Procedure codes</label><input id="treatment-codes" class="grow" placeholder="Optional, e.g. D3310,D2392. Blank = all planned codes"><label>Proc status</label><input id="treatment-statuses" style="width:80px"></div><div class="toolbar">${genericActions("treatment", "Refresh treatment list")}</div></div>${search("treatment", "Patient, phone, email, pending code, patient #…")}${tableShell("treatment")}`,
     review: `${hero("GOOGLE REVIEW", "Google review requests", "Fill a review request in Phone Link. Review messages are manual and excluded from monitoring.")}<div class="card"><div class="toolbar"><label>Review link</label><input id="review-link" class="grow" placeholder="Google review URL">${btn("save-review-link", "Save review link")}</div><div class="toolbar"><input type="search" id="search-review" class="grow" placeholder="Patient, phone, email, #patient number…">${genericActions("review", "Refresh patients", "Fill selected template")}</div></div>${tableShell("review")}`,
     holiday: `${hero("HOLIDAY & BIRTHDAY", "Holiday promotion and birthday SMS", "Build a custom patient list, review the message, then fill drafts for manual sending.")}<div class="card"><div class="toolbar"><label>Campaign</label><select id="campaign-type"><option value="holiday">Holiday promotion</option><option value="birthday">Birthday</option></select><label>Holiday</label><select id="holiday-event"></select>${btn("add-holiday", "Add holiday")}${btn("edit-holiday", "Edit holiday")}${btn("delete-holiday", "Delete holiday")}</div><div class="toolbar"><label>Send date</label><input id="birthday-date" type="date"><label>Patient filter</label><input type="search" id="search-holiday" class="grow" placeholder="Patient, phone, email, #patient number…">${btn("refresh-holiday", "Refresh patients")}</div><div class="toolbar">${btn("add-custom", "Add custom")}${btn("edit-custom", "Edit selected")}${btn("remove-holiday", "Remove selected")}${btn("templates-holiday", "Templates")}<span class="grow"></span>${btn("preview-holiday", "Preview selected")}${btn("compose-holiday", "Fill selected draft", true, "data-send")}${btn("compose-all-holiday", "Fill all in list", false, "data-send")}</div></div>${tableShell("holiday")}`,
-    templates: `${hero("MESSAGE LIBRARY", "SMS templates", "Manage shared country/language templates. Each patient can choose a template before sending.")}<div class="card template-card"><div class="form"><label>Category</label><select id="template-category">${CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join("")}</select><label>Edit template</label><select id="template-select"></select><label>Template key</label><input id="template-key"><label>Country flag</label><select id="template-country"><option value="US">US — English</option><option value="VI">VI — Vietnamese</option><option value="ES">ES — Spanish</option></select><label>Default template</label><input value="US" disabled><label>Message</label><textarea id="template-text"></textarea></div><p class="template-helper">Placeholders: {formal_first_name}, {salutation}, {vi_title}, {vi_salutation}, {first_name}, {last_name}, {patient_name}, {user_name}, {email}, {password}, {age}, {relative_day}, {relative_day_es}, {relative_day_vi}, {weekday}, {weekday_vi}, {date}, {date_full}, {date_short}, {time}, {time_lower}, {clinic_name}, {clinic_phone}, {phone}, {apt_num}, {pat_num}, {review_link}, {holiday_name}, {procedure_codes}, {last_proc_date}. Custom defaults: {custom_your text}.</p><div class="settings-actions">${btn("reload-templates", "Reload from Bridge")}${btn("seed-templates", "Seed defaults")}${btn("new-template", "New template")}${btn("delete-template", "Delete template")}${btn("add-template", "Add template")}${btn("save-template", "Save template", true)}</div></div>`,
-    settings: `${hero("WORKSTATION SETTINGS", "Settings", "Configure this workstation. Templates and the review link remain shared on the Bridge.")}<div class="two-col"><div class="card"><h2 class="section-title">Bridge connection</h2><div class="form"><label>Bridge URL</label><input id="setting-bridge_url" placeholder="http://SERVER:3008"><label>API token</label><input id="setting-api_token" type="password" autocomplete="off" placeholder="Enter Bridge API token"><label>Clinic name</label><input id="setting-clinic_name"><label>Clinic phone</label><input id="setting-clinic_phone"><label>Google review link</label><input id="setting-review-link"></div><div class="settings-actions">${btn("import-config", "Import config")}${btn("test-bridge", "Test bridge connection")}</div></div><div class="card"><h2 class="section-title">Reminder schedule</h2><div class="form"><label>Days ahead</label><input id="setting-reminder_days_ahead" type="number" min="0" max="30"><label>Send time</label><input id="setting-scheduled_send_time" type="time"><label>Clinic time zone</label><input id="setting-time_zone" placeholder="America/Chicago"><label>Appointment statuses</label><input id="setting-appointment_statuses" placeholder="1"><label>Fallback duration</label><input id="setting-fallback_duration_minutes" type="number" min="5" max="240"><label>Workstation mode</label><select id="setting-workstation_mode"><option value="auto">Auto-detect R5 / FD2</option><option value="r5">R5 — automated reminders</option><option value="fd2">FD2 — manual drafts</option></select><label>Send mode</label><span>REAL SMS. Use “Test selected (no send)” to prepare a draft.</span></div></div></div><div class="card"><div class="toolbar"><span id="data-location" class="muted grow"></span>${btn("check-updates", "Check for updates")}${btn("open-data", "Open settings folder")}${btn("snapshot", "Phone Link UI snapshot")}${btn("save-settings", "Save settings", true)}</div></div>`,
-    logs: `${hero("SMS HISTORY", "Reminder logs", "The table shows appointment reminders. Enter #patient number to view all SMS categories, including Recall.")}<div class="card toolbar">${btn("refresh-logs", "Refresh logs")}${btn("sync-logs-tab", "Sync pending logs")}<span class="grow"></span><input id="search-logs" class="grow" type="search" aria-label="Search logs" placeholder="Status, phone, appointment, patient #…">${btn("history-logs", "View SMS history")}</div>${tableShell("logs")}`,
+    templates: `${hero("MESSAGE LIBRARY", "SMS templates", "Manage shared country/language templates. Each patient can choose a template before sending.")}<div class="card template-card"><div class="form"><label>Category</label><select id="template-category">${CATEGORIES.map((c) => `<option value="${c}">${c === "manual_appointment" ? "Manual appointment reminder" : c}</option>`).join("")}</select><label>Edit template</label><select id="template-select"></select><label>Template key</label><input id="template-key"><label>Country flag</label><select id="template-country"><option value="US">US — English</option><option value="VI">VI — Vietnamese</option><option value="ES">ES — Spanish</option></select><label>Default template</label><input value="US" disabled><label>Message</label><textarea id="template-text"></textarea></div><p class="template-helper">Placeholders: {formal_first_name}, {salutation}, {vi_title}, {vi_salutation}, {first_name}, {last_name}, {patient_name}, {user_name}, {email}, {password}, {age}, {relative_day}, {relative_day_es}, {relative_day_vi}, {weekday}, {weekday_vi}, {date}, {date_full}, {date_short}, {time}, {time_lower}, {clinic_name}, {clinic_phone}, {phone}, {apt_num}, {pat_num}, {review_link}, {holiday_name}, {procedure_codes}, {last_proc_date}. Custom defaults: {custom_your text}.</p><div class="settings-actions">${btn("reload-templates", "Reload from Bridge")}${btn("seed-templates", "Seed defaults")}${btn("new-template", "New template")}${btn("delete-template", "Delete template")}${btn("add-template", "Add template")}${btn("save-template", "Save template", true)}</div></div>`,
+    settings: `${hero("WORKSTATION SETTINGS", "Settings", "Configure this workstation. Templates and the review link remain shared on the Bridge.")}<div class="two-col"><div class="card"><h2 class="section-title">Bridge connection</h2><div class="form"><label>Bridge URL</label><input id="setting-bridge_url" placeholder="http://SERVER:3008"><label>API token</label><input id="setting-api_token" type="password" autocomplete="off" placeholder="Enter Bridge API token"><label>Clinic name</label><input id="setting-clinic_name"><label>Clinic phone</label><input id="setting-clinic_phone"><label>Google review link</label><input id="setting-review-link"><label>Online booking SMS on R5</label><input id="setting-booking_sms_worker" type="checkbox" aria-label="Send online booking confirmations on this R5"></div><div class="settings-actions">${btn("import-config", "Import config")}${btn("test-bridge", "Test bridge connection")}</div></div><div class="card"><h2 class="section-title">Reminder schedule</h2><div class="form"><label>Days ahead</label><input id="setting-reminder_days_ahead" type="number" min="0" max="30"><label>Send time</label><input id="setting-scheduled_send_time" type="time"><label>Clinic time zone</label><input id="setting-time_zone" placeholder="America/Chicago"><label>Appointment statuses</label><input id="setting-appointment_statuses" placeholder="1"><label>Fallback duration</label><input id="setting-fallback_duration_minutes" type="number" min="5" max="240"><label>Workstation mode</label><select id="setting-workstation_mode"><option value="auto">Auto-detect R5 / FD2</option><option value="r5">R5 — automated reminders</option><option value="fd2">FD2 — manual drafts</option></select><label>Send mode</label><span>REAL SMS. Use “Test selected (no send)” to prepare a draft.</span></div></div></div><div class="card"><div class="toolbar"><span id="data-location" class="muted grow"></span>${btn("check-updates", "Check for updates")}${btn("open-data", "Open settings folder")}${btn("snapshot", "Phone Link UI snapshot")}${btn("save-settings", "Save settings", true)}</div></div>`,
+    logs: `${hero("SMS HISTORY", "Reminder logs", "The table shows appointment reminders. Enter #patient number to view all SMS categories, including Recall.")}<div class="card toolbar">${btn("refresh-logs", "Refresh logs")}${btn("sync-logs-tab", "Sync pending logs")}<span class="grow"></span><input id="search-logs" class="grow" type="search" aria-label="Search logs" placeholder="Status, phone, appointment, patient #…">${btn("history-logs", "View SMS history")}${btn("booking-sms-logs", "Online booking confirmations")}</div>${tableShell("logs")}`,
   };
   $("pages").innerHTML = kinds
     .map(
@@ -646,6 +646,64 @@ async function preview(kind) {
     `<h2>SMS preview</h2><p>${escape(patientName(row))} · ${escape(phoneFor(row))}<br>Template: ${flag(row._TemplateCountry)}${escape(row._TemplateKey)}</p>${!row.AptDateTime && hasAppointmentFields(row._TemplateText) ? '<p class="context-warning">No active appointment today. Date/time fields are empty. Use a template without appointment fields for a manual message.</p>' : ''}<pre>${escape(message)}</pre>${kind === "dashboard" ? `<div class="two-col"><div><h3>Default template</h3><pre>${escape(S.library.templates.appointment?.US || "")}</pre></div><div><h3>Activity</h3><pre>${escape(S.activity.slice(-200).join("\n"))}</pre></div></div>` : ""}<div class="actions"><button data-modal-result="close">Close</button></div>`,
   );
 }
+async function remindUpcoming() {
+  const patients = selected("patient");
+  if (patients.length !== 1) throw new Error("Select exactly one patient.");
+  const patient = patients[0];
+  const patNum = Number(patient.PatNum);
+  const appointments = await api("upcoming-appointments", { patNum });
+  if (!appointments.length) throw new Error("This patient has no upcoming scheduled appointments.");
+  const templates = S.library.templates.manual_appointment || {};
+  if (!Object.keys(templates).length) throw new Error("Load the manual appointment reminder template from Bridge first.");
+  const defaultKey = pickTemplate(S.library.templates, patient, "manual_appointment");
+  const selection = modal(
+    `<h2>Upcoming appointment reminder</h2><p>${escape(patientName(patient))} · Houston time</p>
+    <div class="form">
+      <label for="upcoming-appointment">Appointment</label>
+      <select id="upcoming-appointment">${appointments.length > 1 ? '<option value="">Choose an appointment</option>' : ""}${appointments.map(row =>
+        `<option value="${escape(row.AptNum)}">${escape(formatDate(row.AptDateTime))} at ${escape(formatTime(row.AptDateTime))} · #${escape(row.AptNum)}${row.ProcDescript ? " · " + escape(row.ProcDescript) : ""}</option>`).join("")}</select>
+      <label for="upcoming-template">Template</label>
+      <select id="upcoming-template" class="flag-select">${flagOptions(Object.keys(templates).map(key => [key, S.library.countries.manual_appointment?.[key] || key.slice(0, 2)]), defaultKey)}</select>
+    </div>
+    <div class="actions"><button data-modal-result="cancel">Cancel</button><button id="preview-upcoming" class="primary" data-modal-result="preview">Preview SMS</button></div>`,
+  );
+  const appointmentInput = $("upcoming-appointment");
+  const templateInput = $("upcoming-template");
+  const previewButton = $("preview-upcoming");
+  const updatePreviewButton = () => { previewButton.disabled = !appointmentInput.value; };
+  appointmentInput.addEventListener("change", updatePreviewButton);
+  updatePreviewButton();
+  if (await selection !== "preview") return;
+  const aptNum = Number(appointmentInput.value);
+  const appointment = appointments.find(row => Number(row.AptNum) === aptNum);
+  if (!appointment) return;
+  const preview = await api("preview-upcoming-reminder", {
+    patNum, aptNum, dateTime: appointment.AptDateTime, templateKey: templateInput.value,
+  });
+  const { row, phone, message } = preview;
+  const answer = await modal(
+    `<h2>SMS preview</h2><p>${escape(patientName(row))} · ${escape(phone)}<br>
+    ${escape(formatDate(row.AptDateTime))} at ${escape(formatTime(row.AptDateTime))} Houston time</p>
+    <pre>${escape(message)}</pre><div class="actions"><button data-modal-result="cancel">Cancel</button>
+    <button class="primary" data-modal-result="phone-link">Open draft in Phone Link</button></div>`,
+  );
+  if (answer !== "phone-link") return;
+  const pending = await api("compose-upcoming-reminder", preview);
+  S.status.pendingDraft = pending;
+  updateStatus();
+  await resolveDraft(pending);
+}
+async function showBookingSmsHistory() {
+  const { enabled, rows } = await api("booking-sms-history");
+  const labels = { queued: "Queued", sending: "Sending", submitted: "Submitted in Phone Link", "needs-review": "Needs review", skipped: "Skipped" };
+  const entries = rows.map(row =>
+    `<tr><td>#${escape(row.AptNum)}</td><td>${escape(formatDate(row.AptDateTime))} at ${escape(formatTime(row.AptDateTime))}</td><td>•••• ${escape(row.PhoneLastFour)}</td><td>${escape(labels[row.Status] || row.Status)}</td></tr>`,
+  ).join("");
+  await modal(`<h2>Online booking confirmations</h2>
+    ${entries ? `<div class="dialog-table"><table><thead><tr><th>Appointment</th><th>Houston time</th><th>Phone</th><th>Status</th></tr></thead><tbody>${entries}</tbody></table></div>`
+      : `<p>${enabled ? "No booking confirmations yet." : "Online booking SMS is disabled on the Bridge."}</p>`}
+    <div class="actions"><button data-modal-result="close">Close</button></div>`);
+}
 function patientNumber(query) {
   const match = query.trim().match(/^#?(\d+)$/);
   const patNum = Number(match?.[1]);
@@ -959,7 +1017,8 @@ async function resolveDraft(pending = S.status.pendingDraft) {
 function fillSettings() {
   for (const key of Object.keys(S.config)) {
     const input = $(`setting-${key}`);
-    if (input)
+    if (input?.type === "checkbox") input.checked = S.config[key] === true;
+    else if (input)
       input.value = Array.isArray(S.config[key])
         ? S.config[key].join(",")
         : S.config[key];
@@ -978,7 +1037,7 @@ async function saveSettings() {
   const input = Object.fromEntries(
     Array.from(document.querySelectorAll('[id^="setting-"]'))
       .filter((e) => !e.disabled)
-      .map((e) => [e.id.slice(8), e.value]),
+      .map((e) => [e.id.slice(8), e.type === "checkbox" ? e.checked : e.value]),
   );
   input.appointment_statuses = input.appointment_statuses
     .split(",")
@@ -1056,7 +1115,7 @@ function renderActivity() {
   if (bottom) element.scrollTop = element.scrollHeight;
 }
 async function saveSchedulerTimes() {
-  return api("scheduler-times", { enableLogin: $("scheduler-enable").value, restart: $("scheduler-restart").value, startTool: $("scheduler-start").value, lock: $("scheduler-lock").value });
+  return api("scheduler-times", { startTool: $("scheduler-start").value });
 }
 function wire() {
   on("appointment-date", () => load("dashboard"), "change");
@@ -1118,16 +1177,13 @@ function wire() {
       updateStatus();
       toast("Pending logs synchronized.");
     });
-  on("reload-scheduler-times", async () => { const times=await api("load-scheduler-times"); for (const [key,id] of [["enableLogin","enable"],["restart","restart"],["startTool","start"],["lock","lock"]]) $(`scheduler-${id}`).value=times[key]; toast("Scheduler BAT times reloaded."); });
+  on("reload-scheduler-times", async () => { const times=await api("load-scheduler-times"); $("scheduler-start").value=times.startTool; toast("Scheduler BAT time reloaded."); });
   on("save-scheduler-times", () => saveSchedulerTimes().then(() => toast("Scheduler times saved. Run setup to apply Windows tasks.")));
   on("scheduler-on", async () => {
     await saveSchedulerTimes();
     return api("scheduler", {
       mode: "on",
-      enableLogin: $("scheduler-enable").value,
-      restart: $("scheduler-restart").value,
       startTool: $("scheduler-start").value,
-      lock: $("scheduler-lock").value,
       autoStartReminder: $("scheduler-auto-monitor").checked,
     }).then(result => toast(result.cancelled ? "Scheduler setup cancelled." : "Windows scheduler setup finished."));
   });
@@ -1200,6 +1256,8 @@ function wire() {
     renderTable("holiday");
   });
   on("fd2-patient", () => draftBatch("patient"));
+  on("upcoming-reminder", remindUpcoming);
+  on("booking-sms-logs", showBookingSmsHistory);
   on("compose-all-holiday", () => draftBatch("holiday", true));
   on(
     "campaign-type",
@@ -1268,7 +1326,7 @@ async function start() {
   S.config = initial.config;
   S.status = initial.status;
   S.columns = initial.columns || {};
-  for (const [key,id] of [["enableLogin","enable"],["restart","restart"],["startTool","start"],["lock","lock"]]) if (initial.schedulerTimes?.[key]) $(`scheduler-${id}`).value=initial.schedulerTimes[key];
+  if (initial.schedulerTimes?.startTool) $("scheduler-start").value = initial.schedulerTimes.startTool;
   $("data-location").textContent = `Settings: ${initial.dataDir}`;
   $("appointment-date").value = addDays(today(), S.config.reminder_days_ahead);
   $("birthday-date").value = today();

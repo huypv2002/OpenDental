@@ -73,8 +73,16 @@ async function run() {
       assert.equal(await page.locator(".page:visible").count(), 1);
     }
     await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+    assert.equal(await page.isChecked("#setting-booking_sms_worker"), false);
     await page.click("#check-updates");
     await page.waitForFunction(() => document.body.textContent.includes("Updates are available in the packaged Windows app."));
+    await page.getByRole("button", { name: "Logs", exact: true }).first().click();
+    await page.click("#booking-sms-logs");
+    await page.getByRole("heading", { name: "Online booking confirmations" }).waitFor();
+    assert.match(await page.locator("#modal").innerText(), /Submitted in Phone Link/);
+    assert.match(await page.locator("#modal").innerText(), /•••• 1007/);
+    await page.click('#modal [data-modal-result="close"]');
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click();
     await page
       .getByRole("button", { name: "Patient", exact: true })
       .first()
@@ -184,6 +192,21 @@ async function run() {
     assert.match(await page.locator("#modal").innerText(), /Confirm SMS sent/);
     await page.click('[data-modal-result="not-sent"]');
     await page.waitForSelector("#modal", { state: "hidden" });
+    await page.click("#upcoming-reminder");
+    await page.waitForSelector("#upcoming-appointment");
+    assert.equal(await page.locator("#upcoming-appointment option").count(), 3);
+    assert.equal(await page.isDisabled("#preview-upcoming"), true);
+    await page.selectOption("#upcoming-appointment", "18007");
+    const appointmentLabel = await page.locator("#upcoming-appointment option:checked").textContent();
+    await page.click("#preview-upcoming");
+    await page.waitForSelector('[data-modal-result="phone-link"]');
+    const previewText = await page.locator("#modal pre").innerText();
+    assert.ok(previewText.includes(appointmentLabel.split(" · ")[0]));
+    await page.click('[data-modal-result="phone-link"]');
+    await page.waitForSelector('[data-modal-result="not-sent"]');
+    assert.equal(await page.locator("#modal pre").innerText(), previewText);
+    await page.click('[data-modal-result="not-sent"]');
+    await page.waitForSelector("#modal", { state: "hidden" });
     await page
       .getByRole("button", { name: "Templates", exact: true })
       .first()
@@ -255,13 +278,14 @@ async function run() {
     await page.getByRole("button",{name:"Monitoring",exact:true}).first().click();
     assert.match(await page.locator("#page-monitoring").innerText(), /6-month Recall.*D1110.*D4341.*D4342/);
     assert.match(await page.locator("#page-monitoring").innerText().catch(()=>page.locator("body").innerText()), /Recall/);
-    await page.fill("#scheduler-lock","12:17");await page.click("#save-scheduler-times");
+    assert.equal(await page.locator("#scheduler-lock, #scheduler-restart, #scheduler-enable").count(), 0);
+    await page.fill("#scheduler-start","10:17");await page.click("#save-scheduler-times");
     await page.waitForFunction(()=>document.getElementById("toast").textContent.includes("times saved"));
-    await page.fill("#scheduler-lock","13:00");await page.click("#reload-scheduler-times");
-    await page.waitForFunction(()=>document.getElementById("scheduler-lock").value==="12:17");
+    await page.fill("#scheduler-start","13:00");await page.click("#reload-scheduler-times");
+    await page.waitForFunction(()=>document.getElementById("scheduler-start").value==="10:17");
     await page.click("#scheduler-on");
     await page.waitForFunction(()=>document.getElementById("toast").textContent.includes("packaged Windows app"));
-    await page.fill("#scheduler-lock","12:05");await page.click("#save-scheduler-times");
+    await page.fill("#scheduler-start","10:55");await page.click("#save-scheduler-times");
     await page.click("#start-monitoring");
     await page.waitForFunction(
       () => document.getElementById("monitor-state").textContent === "Running",

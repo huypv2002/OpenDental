@@ -2,7 +2,7 @@ import {adminPatientSearchFilter} from './adminPatientSearch.js';
 import { parseDateHours } from './bookingHours.js';
 import { config } from './config.js';
 import { pool } from './db.js';
-import { appointmentPattern, assertSlotStillAvailable } from './bookings.js';
+import { appointmentPattern, assertSlotStillAvailable, clinicNowParts } from './bookings.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
@@ -102,9 +102,13 @@ function parseAppointment(body = {}) {
 export async function listAdminAppointments(query = {}) {
   const date = query.date ? dateValue(query.date) : '';
   const patNum = intValue(query.patNum);
+  const upcoming = query.upcoming === '1';
+  if (upcoming && (!/^[1-9]\d*$/.test(String(query.patNum)) || !Number.isSafeInteger(patNum))) {
+    throw bad('A valid patient number is required for upcoming appointments.');
+  }
   const q = text(query.q || query.query);
   const limit = Math.max(1, Math.min(intValue(query.limit, 100), 300));
-  const statuses = text(query.statuses || config.booking.busyAptStatuses.join(','))
+  const statuses = text(upcoming ? '1' : (query.statuses || config.booking.busyAptStatuses.join(',')))
     .split(',')
     .map((item) => intValue(item, NaN))
     .filter(Number.isInteger);
@@ -117,6 +121,16 @@ export async function listAdminAppointments(query = {}) {
   if (patNum) {
     where.push('a.PatNum = ?');
     values.push(patNum);
+  }
+  if (upcoming) {
+    where.push('a.AptDateTime > ?');
+    values.push(clinicNowParts().dateTime);
+    if (query.aptNum != null) {
+      const aptNum = Number(query.aptNum);
+      if (!Number.isSafeInteger(aptNum) || aptNum < 1) throw bad('A valid appointment number is required.');
+      where.push('a.AptNum = ?');
+      values.push(aptNum);
+    }
   }
   if (statuses.length) {
     where.push(`a.AptStatus IN (${statuses.map(() => '?').join(',')})`);
@@ -146,12 +160,12 @@ export async function listAdminAppointments(query = {}) {
       FROM appointment a
       INNER JOIN patient p ON p.PatNum = a.PatNum
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-      ORDER BY ${patNum ? 'a.AptDateTime DESC' : 'a.AptDateTime, p.LName, p.FName'}
+      ORDER BY ${upcoming ? 'a.AptDateTime, a.AptNum' : patNum ? 'a.AptDateTime DESC' : 'a.AptDateTime, p.LName, p.FName'}
       LIMIT ?
     `,
     values
   );
-  return { date, appointments: rows.map((row) => ({ ...row, Phone: normalizePhone(row.WirelessPhone || row.HmPhone || row.WkPhone || '') })) };
+  return { date, ...(upcoming ? { upcoming: true } : {}), appointments: rows.map((row) => ({ ...row, Phone: normalizePhone(row.WirelessPhone || row.HmPhone || row.WkPhone || '') })) };
 }
 
 export async function listAdminPatients(query = {}) {

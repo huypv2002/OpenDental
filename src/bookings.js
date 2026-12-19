@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { bookingHoursForDate, parseDateHours } from './bookingHours.js';
+import { enqueueBookingSms, ensureBookingSmsTable } from './bookingSms.js';
 import { config } from './config.js';
 import { pool } from './db.js';
 import { getAvailableSlots } from './slots.js';
@@ -81,7 +82,7 @@ function addDays(date, days) {
   return next;
 }
 
-function clinicNowParts() {
+export function clinicNowParts() {
   const parts = {};
   new Intl.DateTimeFormat('en-US', {
     timeZone: CLINIC_TIME_ZONE,
@@ -259,6 +260,7 @@ export function parseBookingBody(body) {
     firstName: plainLatinName(body, 'firstName'),
     lastName: plainLatinName(body, 'lastName'),
     phone: normalizeUsPhone(requiredString(body, 'phone')),
+    smsConsent: body.smsConsent === true,
     email: optionalString(body, 'email'),
     birthdate: normalizeDate(requiredString(body, 'birthdate'), 'birthdate'),
     address: optionalString(body, 'address'),
@@ -282,6 +284,16 @@ export async function createBooking(input) {
   }
 
   await assertSlotStillAvailable(input);
+
+  let queueConfirmation = config.bookingSmsEnabled && input.smsConsent;
+  if (queueConfirmation) {
+    try {
+      await ensureBookingSmsTable(pool);
+    } catch (error) {
+      queueConfirmation = false;
+      console.error(`Could not initialize booking SMS queue (${error.code || 'database error'}).`);
+    }
+  }
 
   const connection = await pool.getConnection();
   const lockName = bookingIdentityLock(input);
@@ -371,6 +383,11 @@ export async function createBooking(input) {
       );
     }
 
+    if (queueConfirmation) {
+      await enqueueBookingSms(connection, {
+        aptNum, patNum, dateTime: dateTime(input.date, input.time), phone: input.phone,
+      });
+    }
     await connection.commit();
     return {
       patNum,

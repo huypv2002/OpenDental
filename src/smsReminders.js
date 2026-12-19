@@ -1008,6 +1008,7 @@ const DEFAULT_SMS_SETTINGS = {
 const SUPPORTED_SMS_SETTINGS = new Set(Object.keys(DEFAULT_SMS_SETTINGS));
 
 const DEFAULT_SMS_TEMPLATE_ROWS = [
+  { key: 'US', category: 'manual_appointment', country: 'US', text: 'Hi {first_name}, this is {clinic_name}. A friendly reminder that your appointment is on {date} at {time} Central Time. Please call {clinic_phone} if you need to reschedule.' },
   { key: 'US', category: 'appointment', country: 'US', text: "Good morning {formal_first_name}, I'm Nhan Nguyen from Luk Dental. I would like to remind you of your appointment {relative_day}, {weekday}, {date_full} at {time_lower}. Thank you and have a great day." },
   { key: 'US_TODAY', category: 'appointment', country: 'US', text: "Good morning {formal_first_name}, I'm Nhan Nguyen from Luk Dental. I would like to remind you of your appointment today, {weekday}, {date_full} at {time_lower}. Thank you and have a great day." },
   { key: 'ES', category: 'appointment', country: 'ES', text: "Buenos días {formal_first_name}, soy Nhan Nguyen de Luk Dental. Le recuerdo su cita {relative_day_es}, {weekday}, {date_full} a las {time_lower}. Gracias y que tenga un excelente día." },
@@ -1068,7 +1069,7 @@ function shouldUpdateManagedTemplate(row, defaultRow) {
 
 function parseTemplateBody(body) {
   const key = String(body.templateKey ?? '').trim().toUpperCase();
-  const category = ['appointment', 'recall', 'treatment', 'review_google', 'holiday_birthday'].includes(String(body.category ?? '').toLowerCase())
+  const category = ['appointment', 'manual_appointment', 'recall', 'treatment', 'review_google', 'holiday_birthday'].includes(String(body.category ?? '').toLowerCase())
     ? String(body.category ?? '').toLowerCase()
     : 'appointment';
   const country = String(body.country ?? 'US').toUpperCase().slice(0, 5);
@@ -1199,10 +1200,7 @@ export async function saveSmsTemplate(body) {
 
 export async function deleteSmsTemplate(body) {
   await ensureSmsTemplatesTable();
-  const key = String(body.templateKey ?? '').trim().toUpperCase();
-  const category = ['appointment', 'recall', 'treatment', 'review_google', 'holiday_birthday'].includes(String(body.category ?? '').toLowerCase())
-    ? String(body.category ?? '').toLowerCase()
-    : 'appointment';
+  const { key, category } = parseTemplateBody(body);
   if (!key) {
     const error = new Error('templateKey is required.');
     error.status = 400;

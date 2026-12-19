@@ -70,7 +70,7 @@ function Wait-RecallFocus($Window, [string]$Stage) {
     } catch [System.Windows.Automation.ElementNotAvailableException] {}
     Start-Sleep -Milliseconds 150
   } while ($timer.ElapsedMilliseconds -lt 3000)
-  throw "Daily Recall could not verify Phone Link focus while ${Stage}. No Send pressed."
+  throw "Could not verify Phone Link focus while ${Stage}. No Send pressed."
 }
 function Keys($Window,[string]$Keys,[int]$Delay=180) {
   Assert-Focus $Window
@@ -207,26 +207,31 @@ function Find-SendButton($Window) {
     } catch { $false }
   } | Select-Object -First 1)
 }
-function MessageMatches($Window,[string]$Expected) {
+function Count-MatchingMessages($Window,[string]$Expected) {
   $normalized=[string]$Expected
   $normalized=$normalized.Replace("`r`n","`n").Trim()
+  $count = 0
   foreach($element in @(Elements $Window)) {
     try {
       if($element.Current.AutomationId -ne 'MessageBody') {continue}
       $value=(Value $element).Replace("`r`n","`n").Trim()
-      if($value -ceq $normalized) {return $true}
+      if($value -ceq $normalized) {$count++}
     } catch {}
   }
-  return $false
+  return $count
 }
-function Wait-SentMessage($Window,$Field,[string]$Expected,[int]$Seconds=10) {
+function Wait-SentMessage($Window,$Field,[string]$Expected,[int]$Seconds=10,[int]$PreviousMatches=-1) {
   $until=[DateTime]::UtcNow.AddSeconds($Seconds)
   do {
     try {
-      $value=(Value $Field).Replace("`r`n","`n").Trim()
-      if($value -eq '' -or (MessageMatches $Window $Expected)) {return}
+      if ($PreviousMatches -ge 0) {
+        if ((Count-MatchingMessages $Window $Expected) -gt $PreviousMatches) {return}
+      } else {
+        $value=(Value $Field).Replace("`r`n","`n").Trim()
+        if ($value -eq '' -or (Count-MatchingMessages $Window $Expected) -gt 0) {return}
+      }
     } catch [System.Windows.Automation.ElementNotAvailableException] {
-      return
+      if ($PreviousMatches -lt 0) {return}
     } catch {}
     Start-Sleep -Milliseconds 200
   } while([DateTime]::UtcNow -lt $until)
@@ -252,16 +257,17 @@ function Close-Window($Window) {
 function Compose-Sms($Request) {
   if ([string]$Request.phone -notmatch '\d') {throw 'Missing phone number.'}
   if ([string]::IsNullOrWhiteSpace([string]$Request.message)) {throw 'The template message is empty.'}
-  $dailyRecall = $Request.dailyRecall -eq $true
+  $bookingConfirmation = $Request.bookingConfirmation -eq $true
+  $strictFocus = $Request.dailyRecall -eq $true -or $bookingConfirmation
   foreach ($old in @(Windows '(?i)Phone Link|Your Phone|Liên kết Điện thoại')) {Close-Window $old}
   Start-Sleep -Milliseconds 2000
   # Only retry startup. Once input starts, a failed attempt must never be replayed.
-  try {$window = Open-PhoneLink -WaitForRecall:$dailyRecall} catch {
+  try {$window = Open-PhoneLink -WaitForRecall:$strictFocus} catch {
     Trace 'Retrying Phone Link launch.'
-    $window = Open-PhoneLink -WaitForRecall:$dailyRecall
+    $window = Open-PhoneLink -WaitForRecall:$strictFocus
   }
-  if (-not $dailyRecall) {Foreground $window}
-  $focusWindow = if ($dailyRecall) {$window}
+  if (-not $strictFocus) {Foreground $window}
+  $focusWindow = if ($strictFocus) {$window}
   Keys $window '{ESC}'
   $messages = @(Elements $window | Where-Object { ($_.Current.AutomationId -eq 'MessagingNodeAutomationId' -or $_.Current.Name -match '(?i)^(Messages|Tin nhắn|Mensajes)$') -and -not $_.Current.IsOffscreen })
   if ($messages.Count -gt 0) {Click-Element $messages[0] $focusWindow;Start-Sleep -Milliseconds 350}
@@ -270,7 +276,7 @@ function Compose-Sms($Request) {
   if ($new.Count -gt 0) {Click-Element $new[0] $focusWindow} else {Keys $window '^n' 700}
   Start-Sleep -Milliseconds $(if($Request.fd2){1100}else{3000})
   $window = Wait-Window '(?i)Phone Link|Your Phone|Liên kết Điện thoại' 8
-  if ($dailyRecall) {
+  if ($strictFocus) {
     Wait-RecallFocus $window 'loading the recipient field'
     $focusWindow = $window
   } else {Assert-Focus $window}
@@ -293,7 +299,7 @@ function Compose-Sms($Request) {
   # The compose control can change after selecting a recipient. Refresh the entire UIA tree.
   $verified = $false
   for ($attempt=0; $attempt -lt 3; $attempt++) {
-    $field = Focus-Compose $window $dailyRecall
+    $field = Focus-Compose $window $strictFocus
     if ($null -ne $field) {
       $field=Focus-MessageInput $window $field
       if ($null -eq $field) {throw 'Phone Link lost the compose input focus. No SMS sent.'}
@@ -322,9 +328,11 @@ function Compose-Sms($Request) {
     if ((Value $field).Replace("`r`n","`n").Trim() -cne ([string]$Request.message).Replace("`r`n","`n").Trim()) {throw 'The draft changed before Send. No Send pressed.'}
     $sendButton=Find-SendButton $window
     if ($sendButton.Count -eq 0) {throw 'Phone Link Send button is unavailable or disabled. No SMS sent.'}
+    $previousMatches = if ($bookingConfirmation) {Count-MatchingMessages $window ([string]$Request.message)} else {-1}
     Click-Element $sendButton $window
-    Wait-SentMessage $window $field ([string]$Request.message)
+    Wait-SentMessage $window $field ([string]$Request.message) -PreviousMatches $previousMatches
     Close-Window $window
+    if ($bookingConfirmation) {return @{ok=$true;mode='send';status='submitted'}}
     return @{ok=$true;mode='send';status='needs-review'}
   }
   return @{ok=$true;mode='draft';verified=$true}

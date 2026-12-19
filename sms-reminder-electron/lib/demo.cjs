@@ -21,6 +21,9 @@ class DemoBridge {
     });
     this.templates = {
       appointment,
+      manual_appointment: {
+        US: "Hi {first_name}, this is {clinic_name}. A friendly reminder that your appointment is on {date} at {time} Central Time. Please call {clinic_phone} if you need to reschedule.",
+      },
       recall: {
         US: "Hello {first_name}, it is time for your dental cleaning. Please call {clinic_phone}.",
         VI: "Chào {vi_salutation}, đã đến lúc tái khám. Vui lòng gọi {clinic_phone}.",
@@ -72,6 +75,9 @@ class DemoBridge {
   async request(method, path, params = {}, body = {}) {
     await new Promise((r) => setTimeout(r, 90));
     if (path === "/health") return { status: "ok" };
+    if (path === "/api/booking-sms") return { enabled: true, rows: [
+      { AptNum: 8007, AptDateTime: `${this.model.addDays(this.model.clinicClock().date, 3)} 09:30:00`, PhoneLastFour: "1007", Status: "submitted" },
+    ] };
     if (path === "/api/sms-templates/init") return {};
     if (path === "/api/sms-templates") {
       if (method === "GET")
@@ -106,6 +112,16 @@ class DemoBridge {
     if (path.endsWith("/patient-logs")) return { logs: [] };
     const date = params.date || this.model.clinicClock().date;
     let rows = this.patients(date);
+    if (path === "/api/admin/appointments" && params.upcoming === "1") {
+      const patient = rows.find(row => row.PatNum === params.patNum);
+      const appointments = patient ? [2, 5].map((days, index) => ({
+        ...patient,
+        AptNum: patient.AptNum + index * 10000,
+        AptDateTime: `${this.model.addDays(date, days)}${patient.AptDateTime.slice(10)}`,
+        ProcDescript: index ? "Follow-up" : "Dental cleaning",
+      })) : [];
+      return { upcoming: true, appointments: appointments.filter(row => !params.aptNum || row.AptNum === params.aptNum) };
+    }
     if (path === "/api/sms-reminders/recall-candidates" && params.mode === "lookup") {
       const patients = params.serviceDate
         ? rows.slice(0, 3).map(row => ({ ...row, LastProcDate: params.serviceDate }))

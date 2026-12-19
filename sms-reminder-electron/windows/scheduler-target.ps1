@@ -11,9 +11,7 @@ function Get-LukSmsTarget([string]$AppDir) {
     if (-not [IO.File]::Exists($package) -or [IO.File]::ReadAllText($package) -notmatch '"name"\s*:\s*"luk-dental-sms-electron"') {throw 'Run the BAT from sms-reminder-electron/windows, or use the complete packaged folder.'}
     $appPath=$root;$exe=[IO.Path]::Combine($root,'node_modules/electron/dist/electron.exe');$scripts=[IO.Path]::Combine($root,'windows')
   }
-  $autologon=[IO.Path]::Combine($dir,'Autologon64.exe')
-  if (-not [IO.File]::Exists($autologon) -and [IO.File]::Exists([IO.Path]::Combine($root,'Autologon64.exe'))) {$autologon=[IO.Path]::Combine($root,'Autologon64.exe')}
-  return @{exe=$exe;appPath=$appPath;workingDirectory=$root;runtimeDir=$dir;autologon=$autologon;installer=[IO.Path]::Combine($scripts,'scheduler.ps1')}
+  return @{exe=$exe;appPath=$appPath;workingDirectory=$root;runtimeDir=$dir;installer=[IO.Path]::Combine($scripts,'scheduler.ps1')}
 }
 function Get-LukSmsRuntimeDir($Config) {
   if ($Config.runtimeDir) {return [string]$Config.runtimeDir}

@@ -1,5 +1,6 @@
 const GETS = new Set([
   "/health",
+  "/api/booking-sms",
   "/api/admin/patients",
   "/api/admin/appointments",
   "/api/sms-reminders/appointments",
@@ -14,6 +15,8 @@ const GETS = new Set([
   "/api/sms-settings",
 ]);
 const WRITES = new Map([
+  ["/api/booking-sms/claim", new Set(["POST"])],
+  ["/api/booking-sms/result", new Set(["POST"])],
   ["/api/sms-templates", new Set(["POST", "PUT", "DELETE"])],
   ["/api/sms-settings", new Set(["PUT"])],
   ...[
