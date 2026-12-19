@@ -650,6 +650,14 @@ class SmsService {
     try {
       await this.exclusive(async () => {
         if (this.store.state.bookingSmsResult) await this.syncBookingSms();
+        if (!this.library.templates.booking_confirmation?.US) {
+          await this.templates();
+          if (!this.library.templates.booking_confirmation?.US)
+            throw new Error("Update SERVER Bridge to load the online booking confirmation template.");
+        }
+        const fresh = await this.bridge.request("GET", "/api/sms-templates", { category: "booking_confirmation" });
+        const defaultIssue = this.model.bookingConfirmationTemplateIssue(fresh.templates?.booking_confirmation?.US);
+        if (defaultIssue) throw new Error(defaultIssue);
         const { job } = await this.bridge.request("POST", "/api/booking-sms/claim");
         if (!job) return;
         const { token, Phone: phone, AptDateTime: dateTime } = job;
@@ -659,8 +667,14 @@ class SmsService {
         try {
           if (!date || !time || !/^\d{10}$/.test(phone))
             throw new Error("Invalid appointment date, time, or phone number.");
-          const { clinic_name, clinic_phone } = this.config;
-          const message = `${clinic_name}: Your appointment is confirmed for ${date} at ${time} Central Time. If you need to change it, please call ${clinic_phone}.`;
+          const key = this.model.pickTemplate(fresh.templates, job, "booking_confirmation");
+          const template = fresh.templates?.booking_confirmation?.[key];
+          const issue = this.model.bookingConfirmationTemplateIssue(template);
+          if (issue) throw new Error(issue);
+          const message = this.model.renderMessage(this.config, {
+            ...job, WirelessPhone: phone, _TemplateKey: key,
+            _TemplateCountry: fresh.countries?.booking_confirmation?.[key],
+          }, template, this.today);
           const result = await this.windows.run({ action: "sms", mode: "send", bookingConfirmation: true, phone, message });
           if (result.status === "submitted") status = "submitted";
         } catch (error) {

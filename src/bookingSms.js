@@ -43,11 +43,13 @@ export async function claimBookingSms(db, clinicNow) {
     WHERE Status = 'queued' ORDER BY CreatedAt, AptNum LIMIT 1`, [token]);
   if (!claim.affectedRows) return { job: null };
 
-  const [rows] = await db.execute(`SELECT sms.AptNum, sms.Phone,
+  const [rows] = await db.execute(`SELECT sms.AptNum, sms.PatNum, sms.Phone,
+      p.FName, p.LName, p.Language,
       DATE_FORMAT(sms.AptDateTime, '%Y-%m-%d %H:%i:%s') AS AptDateTime
     FROM ${TABLE} sms
     JOIN appointment a ON a.AptNum = sms.AptNum AND a.PatNum = sms.PatNum
       AND a.AptDateTime = sms.AptDateTime AND a.AptStatus = 1
+    JOIN patient p ON p.PatNum = sms.PatNum
     WHERE sms.ClaimToken = ? AND a.AptDateTime > ?`, [token, clinicNow]);
 
   if (!rows.length) {

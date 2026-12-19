@@ -1009,6 +1009,7 @@ const SUPPORTED_SMS_SETTINGS = new Set(Object.keys(DEFAULT_SMS_SETTINGS));
 
 const DEFAULT_SMS_TEMPLATE_ROWS = [
   { key: 'US', category: 'manual_appointment', country: 'US', text: 'Hi {first_name}, this is {clinic_name}. A friendly reminder that your appointment is on {date} at {time} Central Time. Please call {clinic_phone} if you need to reschedule.' },
+  { key: 'US', category: 'booking_confirmation', country: 'US', text: '{clinic_name}: Your appointment is confirmed for {date} at {time} Central Time. If you need to change it, please call {clinic_phone}.' },
   { key: 'US', category: 'appointment', country: 'US', text: "Good morning {formal_first_name}, I'm Nhan Nguyen from Luk Dental. I would like to remind you of your appointment {relative_day}, {weekday}, {date_full} at {time_lower}. Thank you and have a great day." },
   { key: 'US_TODAY', category: 'appointment', country: 'US', text: "Good morning {formal_first_name}, I'm Nhan Nguyen from Luk Dental. I would like to remind you of your appointment today, {weekday}, {date_full} at {time_lower}. Thank you and have a great day." },
   { key: 'ES', category: 'appointment', country: 'ES', text: "Buenos días {formal_first_name}, soy Nhan Nguyen de Luk Dental. Le recuerdo su cita {relative_day_es}, {weekday}, {date_full} a las {time_lower}. Gracias y que tenga un excelente día." },
@@ -1069,12 +1070,27 @@ function shouldUpdateManagedTemplate(row, defaultRow) {
 
 function parseTemplateBody(body) {
   const key = String(body.templateKey ?? '').trim().toUpperCase();
-  const category = ['appointment', 'manual_appointment', 'recall', 'treatment', 'review_google', 'holiday_birthday'].includes(String(body.category ?? '').toLowerCase())
+  const category = ['appointment', 'manual_appointment', 'booking_confirmation', 'recall', 'treatment', 'review_google', 'holiday_birthday'].includes(String(body.category ?? '').toLowerCase())
     ? String(body.category ?? '').toLowerCase()
     : 'appointment';
   const country = String(body.country ?? 'US').toUpperCase().slice(0, 5);
   const templateText = String(body.templateText ?? '').trim();
   return { key, category, country, templateText };
+}
+
+function validateBookingConfirmationTemplate(category, templateText) {
+  if (category !== 'booking_confirmation') return;
+  if (!/\{date(?:_full|_short)?\}/.test(templateText) || !/\{time(?:_lower)?\}/.test(templateText)) {
+    throw Object.assign(new Error('Booking confirmation templates must include both appointment date and time.'), { status: 400 });
+  }
+  const allowed = new Set([
+    'clinic_name', 'clinic_phone', 'first_name', 'last_name', 'patient_name',
+    'date', 'date_full', 'date_short', 'weekday', 'weekday_vi',
+    'relative_day', 'relative_day_vi', 'relative_day_es', 'time', 'time_lower',
+    'phone', 'apt_num', 'pat_num'
+  ]);
+  const invalid = [...templateText.matchAll(/\{([^{}]+)\}/g)].map(match => match[1]).find(key => !allowed.has(key));
+  if (invalid) throw Object.assign(new Error(`Unsupported online booking placeholder: {${invalid}}`), { status: 400 });
 }
 
 export async function ensureSmsTemplatesTable(connection = pool) {
@@ -1174,6 +1190,7 @@ export async function addSmsTemplate(body) {
     error.status = 400;
     throw error;
   }
+  validateBookingConfirmationTemplate(category, templateText);
   await pool.execute(
     `INSERT INTO ${TEMPLATE_TABLE} (TemplateKey, Category, Country, TemplateText) VALUES (?, ?, ?, ?)`,
     [key, category, country, templateText]
@@ -1189,6 +1206,7 @@ export async function saveSmsTemplate(body) {
     error.status = 400;
     throw error;
   }
+  validateBookingConfirmationTemplate(category, templateText);
   const [result] = await pool.execute(
     `INSERT INTO ${TEMPLATE_TABLE} (TemplateKey, Category, Country, TemplateText)
      VALUES (?, ?, ?, ?)

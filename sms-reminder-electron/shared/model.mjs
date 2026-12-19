@@ -13,6 +13,7 @@ export const TABS = [
 export const CATEGORIES = [
   "appointment",
   "manual_appointment",
+  "booking_confirmation",
   "recall",
   "treatment",
   "review_google",
@@ -207,6 +208,19 @@ export function hasAppointmentFields(text) {
 export function hasAppointmentReminderFields(text) {
   return /\{date(?:_full|_short)?\}/.test(text || "") &&
     /\{time(?:_lower)?\}/.test(text || "");
+}
+export function bookingConfirmationTemplateIssue(text) {
+  if (!hasAppointmentReminderFields(text))
+    return "Booking confirmation templates must include both appointment date and time.";
+  const allowed = new Set([
+    "clinic_name", "clinic_phone", "first_name", "last_name", "patient_name",
+    "date", "date_full", "date_short", "weekday", "weekday_vi",
+    "relative_day", "relative_day_vi", "relative_day_es", "time", "time_lower",
+    "phone", "apt_num", "pat_num",
+  ]);
+  const invalid = [...text.matchAll(/\{([^{}]+)\}/g)]
+    .map(match => match[1]).find(key => !allowed.has(key));
+  return invalid ? `Unsupported online booking placeholder: {${invalid}}` : "";
 }
 export function upcomingTemplateIssue(text, key, date, today) {
   if (!hasAppointmentReminderFields(text))

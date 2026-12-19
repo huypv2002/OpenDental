@@ -2,7 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from './db.js';
-import { getSmsPatientHistory, getSmsRecallCandidates, getSmsRecallHistoryByVisitDate, getSmsReminderAppointments, isRecallOperatory } from './smsReminders.js';
+import { saveSmsTemplate, getSmsPatientHistory, getSmsRecallCandidates, getSmsRecallHistoryByVisitDate, getSmsReminderAppointments, isRecallOperatory } from './smsReminders.js';
+
+test('booking confirmation template stays in its own category and requires date and time', async t => {
+  const calls = [];
+  t.mock.method(pool, 'execute', async (sql, params) => {
+    calls.push({ sql, params });
+    return [{ affectedRows: 1 }];
+  });
+  const template = { templateKey: 'US', category: 'booking_confirmation', templateText: '{clinic_name}: Appointment confirmed {date} at {time}.' };
+  const result = await saveSmsTemplate(template);
+  assert.equal(result.category, 'booking_confirmation');
+  assert.equal(calls.at(-1).params[1], 'booking_confirmation');
+  await assert.rejects(saveSmsTemplate({ ...template, templateText: 'Confirmed.' }), { status: 400 });
+  await assert.rejects(saveSmsTemplate({ ...template, templateText: '{date} {time} {password}' }), { status: 400 });
+  assert.equal(calls.filter(call => call.sql.includes('INSERT INTO')).length, 1);
+});
 
 test('recall operatory is excluded by exact name or abbreviation', () => {
   assert.equal(isRecallOperatory({ OpName: 'RECALL' }), true);

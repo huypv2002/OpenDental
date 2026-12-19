@@ -63,6 +63,7 @@ function fixture(options = {}) {
         "6M RECALL - EN": "6M Recall {first_name}",
       },
       manual_appointment: { US: "Hi {first_name}, your appointment is {date} at {time}." },
+      booking_confirmation: { US: "{clinic_name}: Your appointment is confirmed for {date} at {time} Central Time." },
       recall: { US: "Recall {first_name}" },
       treatment: { US: "Treatment {first_name}" },
       holiday_birthday: { US_HOLIDAY: "Happy {holiday_name}" },
@@ -167,6 +168,8 @@ test("the R5 worker submits the booked date and time and retries only a lost sta
   await using({
     config: { booking_sms_worker: true },
     request(method, route, _params, body) {
+      if (route === "/api/sms-templates")
+        return { templates: { booking_confirmation: { US: "Updated confirmation for {date} at {time} Central Time." } } };
       if (route.endsWith("/claim")) return { job: ++claims === 1 ? job : null };
       assert.equal(route, "/api/booking-sms/result");
       assert.deepEqual(body, { token: job.token, status: "submitted" });
@@ -181,6 +184,7 @@ test("the R5 worker submits the booked date and time and retries only a lost sta
     assert.equal(native[0].mode, "send");
     assert.equal(native[0].phone, job.Phone);
     assert.match(native[0].message, /01\/05\/2099 at 3:30 PM Central Time/);
+    assert.match(native[0].message, /^Updated confirmation/);
     assert.deepEqual(store.state.bookingSmsResult, { token: job.token, status: "submitted" });
     service.bookingPollAfter = 0;
     await service.tick();
@@ -193,7 +197,9 @@ test("booking SMS pauses during a staff draft and leaves uncertain Phone Link at
   const job = { AptNum: 92, AptDateTime: "2099-01-05 15:30:00", Phone: "2815550100", token: "claim-92" };
   const options = {
     config: { booking_sms_worker: true },
-    request: (_method, route) => route.endsWith("/claim") ? { job } : {},
+    request: (_method, route) => route === "/api/sms-templates"
+      ? { templates: { booking_confirmation: { US: "{date} {time}" } } }
+      : route.endsWith("/claim") ? { job } : {},
     native: () => { throw new Error("Phone Link confirmation timed out"); },
   };
   await using(options, async ({ service, store, requests, native }) => {
@@ -211,6 +217,20 @@ test("booking SMS pauses during a staff draft and leaves uncertain Phone Link at
       assert.equal(requests.length, 0);
     });
   }
+});
+test("online booking uses the saved patient language template and validates placeholders", async () => {
+  const job = { AptNum: 93, PatNum: 101, FName: "Alex", Language: "Spanish", AptDateTime: "2099-01-05 15:30:00", Phone: "2815550100", token: "claim-93" };
+  const templates = { booking_confirmation: { US: "{date} {time}", ES: "Hola {first_name}, cita confirmada {date} a las {time}." } };
+  await using({
+    config: { booking_sms_worker: true },
+    request: (_method, route) => route === "/api/sms-templates" ? { templates } : route.endsWith("/claim") ? { job } : {},
+    native: () => ({ status: "submitted" }),
+  }, async ({ service, native }) => {
+    await service.tick();
+    assert.equal(native[0].message, "Hola Alex, cita confirmada 01/05/2099 a las 3:30 PM.");
+    assert.match(model.bookingConfirmationTemplateIssue("{date} {time} {password}",), /Unsupported/);
+    assert.match(model.bookingConfirmationTemplateIssue("Your appointment is confirmed."), /date and time/);
+  });
 });
 test("clinic clock follows Houston DST instead of the Mac/Windows host zone", () => {
   assert.deepEqual(model.clinicClock(new Date("2026-07-10T16:00:00Z")), {

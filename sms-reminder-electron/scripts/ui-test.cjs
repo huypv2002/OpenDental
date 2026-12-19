@@ -214,6 +214,9 @@ async function run() {
       .getByRole("button", { name: "Templates", exact: true })
       .first()
       .click();
+    await page.selectOption("#template-category", "booking_confirmation");
+    assert.match(await page.inputValue("#template-text"), /Your appointment is confirmed for \{date\} at \{time\}/);
+    assert.equal(await page.locator("#booking-template-helper").isVisible(), true);
     await page.selectOption("#template-category", "recall");
     assert.match(await page.inputValue("#template-text"), /cleaning/);
     // Source parity regression: Python Test creates a draft even without appointment context.

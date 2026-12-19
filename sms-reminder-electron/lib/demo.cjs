@@ -24,6 +24,9 @@ class DemoBridge {
       manual_appointment: {
         US: "Hi {first_name}, this is {clinic_name}. A friendly reminder that your appointment is on {date} at {time} Central Time. Please call {clinic_phone} if you need to reschedule.",
       },
+      booking_confirmation: {
+        US: "{clinic_name}: Your appointment is confirmed for {date} at {time} Central Time. If you need to change it, please call {clinic_phone}.",
+      },
       recall: {
         US: "Hello {first_name}, it is time for your dental cleaning. Please call {clinic_phone}.",
         VI: "Chào {vi_salutation}, đã đến lúc tái khám. Vui lòng gọi {clinic_phone}.",

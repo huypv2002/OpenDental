@@ -380,6 +380,12 @@ async function dispatch(action, p, resources) {
       if (p.method === "DELETE" && (p.templateKey === "US" || Object.keys(service.library.templates[p.category] || {}).length <= 1))
         throw new Error("The default US template and the last template must remain available.");
       if (p.method !== "DELETE" && !String(p.templateText || "").trim()) throw new Error("Template message is required.");
+      if (p.category === "booking_confirmation" && !service.library.templates.booking_confirmation?.US)
+        throw new Error("Update SERVER Bridge before editing online booking templates.");
+      if (p.category === "booking_confirmation" && p.method !== "DELETE") {
+        const issue = model.bookingConfirmationTemplateIssue(p.templateText);
+        if (issue) throw new Error(issue);
+      }
       if (p.method === "POST" && service.library.templates[p.category]?.[p.templateKey]) throw new Error("That template already exists.");
       if (p.method === "PUT" && p.oldKey === "US" && p.templateKey !== "US") throw new Error("Keep the default US template key. Use Add template for a new key.");
       await service.bridge.request(
