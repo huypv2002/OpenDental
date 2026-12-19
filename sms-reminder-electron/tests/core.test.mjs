@@ -139,6 +139,28 @@ test("manual upcoming reminders reject a Bridge that cannot filter upcoming appo
     await assert.rejects(service.upcomingAppointments(101), /Update SERVER Bridge/);
   });
 });
+test("upcoming preview accepts existing appointment templates and rejects incompatible fixed days", async () => {
+  const appointment = row(2, { PatNum: 101, AptDateTime: "2099-01-05 15:30:00" });
+  const options = { request: (_method, route) => {
+    assert.equal(route, "/api/admin/appointments");
+    return { upcoming: true, appointments: [appointment] };
+  } };
+  await using(options, async ({ service, native }) => {
+    service.library.templates.appointment.VI = "Hẹn {first_name} {relative_day_vi}, {date_full} lúc {time_lower}.";
+    service.library.templates.appointment.US_TODAY = "Your appointment today, {date} at {time}.";
+    service.library.templates.appointment["SPANISH-ADMIN"] = "Su cita de mañana. {relative_day_es}, {date} a las {time}.";
+    const selection = { patNum: 101, aptNum: 2, dateTime: appointment.AptDateTime, templateCategory: "appointment" };
+    await assert.rejects(service.previewUpcoming({ ...selection, templateKey: "US_TODAY" }), /Only for appointments today/);
+    await assert.rejects(service.previewUpcoming({ ...selection, templateKey: "SPANISH-ADMIN" }), /Only for appointments tomorrow/);
+    const preview = await service.previewUpcoming({ ...selection, templateKey: "VI" });
+    assert.match(preview.message, /01\/05\/2099 lúc 3:30 pm/i);
+    assert.equal(preview.row._TemplateCategory, "appointment");
+    await service.compose(preview.row, "manual_appointment", true, false, preview);
+    assert.equal(native[0].message, preview.message);
+    assert.equal(model.upcomingTemplateIssue("Your appointment today {date} at {time}", "US_TODAY", "2099-01-05", "2099-01-05"), "");
+    assert.equal(model.upcomingTemplateIssue("Su cita de mañana {date} {time}", "ES", "2099-01-05", "2099-01-04"), "");
+  });
+});
 test("the R5 worker submits the booked date and time and retries only a lost status update", async () => {
   let claims = 0, resultAttempts = 0;
   const job = { AptNum: 91, AptDateTime: "2099-01-05 15:30:00", Phone: "2815550100", token: "claim-91" };

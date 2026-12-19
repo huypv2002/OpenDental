@@ -13,6 +13,8 @@ import {
   matchesSearch,
   blockedStatus,
   hasAppointmentFields,
+  hasAppointmentReminderFields,
+  upcomingTemplateIssue,
 } from "../shared/model.mjs";
 const $ = (id) => document.getElementById(id);
 const escape = (value) =>
@@ -28,7 +30,7 @@ function flag(country) {
   return file ? `<img class="flag" src="../assets/flags/${file}.svg" alt="${escape(country)} flag">` : "";
 }
 function flagOptions(entries, selected) {
-  return `<button type="button"><selectedcontent></selectedcontent></button>${entries.map(([key, country, label]) => `<option value="${escape(key)}" ${key === selected ? "selected" : ""}>${flag(country)}<span>${escape(label || key)}</span></option>`).join("")}`;
+  return `<button type="button"><selectedcontent></selectedcontent></button>${entries.map(([key, country, label, issue]) => `<option value="${escape(key)}" ${key === selected ? "selected" : ""} ${issue ? "disabled" : ""}>${flag(country)}<span>${escape(label || key)}${issue ? " — " + escape(issue) : ""}</span></option>`).join("")}`;
 }
 const S = {
   config: {},
@@ -653,9 +655,19 @@ async function remindUpcoming() {
   const patNum = Number(patient.PatNum);
   const appointments = await api("upcoming-appointments", { patNum });
   if (!appointments.length) throw new Error("This patient has no upcoming scheduled appointments.");
-  const templates = S.library.templates.manual_appointment || {};
-  if (!Object.keys(templates).length) throw new Error("Load the manual appointment reminder template from Bridge first.");
-  const defaultKey = pickTemplate(S.library.templates, patient, "manual_appointment");
+  const templates = ["appointment", "manual_appointment"].flatMap(category =>
+    Object.entries(S.library.templates[category] || {})
+      .filter(([, text]) => hasAppointmentReminderFields(text))
+      .map(([key, text]) => ({
+        category, key, text,
+        value: JSON.stringify([category, key]),
+        country: S.library.countries[category]?.[key] || key.slice(0, 2),
+        label: category === "manual_appointment" ? `${key} - Manual appointment reminder` :
+          ({ US: "US - English", VI: "Vietnamese", ES: "Spanish" })[key] || key,
+      })),
+  );
+  if (!templates.length) throw new Error("Load the appointment reminder templates from Bridge first.");
+  const defaultValue = JSON.stringify(["appointment", patient._TemplateKey || pickTemplate(S.library.templates, patient)]);
   const selection = modal(
     `<h2>Upcoming appointment reminder</h2><p>${escape(patientName(patient))} · Houston time</p>
     <div class="form">
@@ -663,22 +675,39 @@ async function remindUpcoming() {
       <select id="upcoming-appointment">${appointments.length > 1 ? '<option value="">Choose an appointment</option>' : ""}${appointments.map(row =>
         `<option value="${escape(row.AptNum)}">${escape(formatDate(row.AptDateTime))} at ${escape(formatTime(row.AptDateTime))} · #${escape(row.AptNum)}${row.ProcDescript ? " · " + escape(row.ProcDescript) : ""}</option>`).join("")}</select>
       <label for="upcoming-template">Template</label>
-      <select id="upcoming-template" class="flag-select">${flagOptions(Object.keys(templates).map(key => [key, S.library.countries.manual_appointment?.[key] || key.slice(0, 2)]), defaultKey)}</select>
+      <select id="upcoming-template" class="flag-select"></select>
     </div>
     <div class="actions"><button data-modal-result="cancel">Cancel</button><button id="preview-upcoming" class="primary" data-modal-result="preview">Preview SMS</button></div>`,
   );
   const appointmentInput = $("upcoming-appointment");
   const templateInput = $("upcoming-template");
   const previewButton = $("preview-upcoming");
-  const updatePreviewButton = () => { previewButton.disabled = !appointmentInput.value; };
-  appointmentInput.addEventListener("change", updatePreviewButton);
-  updatePreviewButton();
+  function updateTemplates() {
+    const selectedDate = appointments.find(row => String(row.AptNum) === appointmentInput.value)?.AptDateTime.slice(0, 10);
+    const options = templates.map(template => [
+      template.value, template.country, template.label,
+      selectedDate ? upcomingTemplateIssue(template.text, template.key, selectedDate, today()) : "",
+    ]);
+    const preferred = templateInput.value || defaultValue;
+    const available = options.filter(option => !option[3]);
+    const chosen = available.find(option => option[0] === preferred) ||
+      available.find(option => option[0] === defaultValue) || available[0];
+    templateInput.innerHTML = flagOptions(options, chosen?.[0]);
+    previewButton.disabled = !selectedDate || !chosen;
+  }
+  appointmentInput.addEventListener("change", updateTemplates);
+  templateInput.addEventListener("change", () => {
+    const option = templateInput.selectedOptions[0];
+    previewButton.disabled = !appointmentInput.value || !option || option.disabled;
+  });
+  updateTemplates();
   if (await selection !== "preview") return;
   const aptNum = Number(appointmentInput.value);
   const appointment = appointments.find(row => Number(row.AptNum) === aptNum);
   if (!appointment) return;
+  const [templateCategory, templateKey] = JSON.parse(templateInput.value);
   const preview = await api("preview-upcoming-reminder", {
-    patNum, aptNum, dateTime: appointment.AptDateTime, templateKey: templateInput.value,
+    patNum, aptNum, dateTime: appointment.AptDateTime, templateCategory, templateKey,
   });
   const { row, phone, message } = preview;
   const answer = await modal(

@@ -326,20 +326,22 @@ class SmsService {
       throw new Error("Update SERVER Bridge before selecting upcoming appointments.");
     return data.appointments;
   }
-  async previewUpcoming({ patNum, aptNum, dateTime, templateKey }) {
+  async previewUpcoming({ patNum, aptNum, dateTime, templateKey, templateCategory = "manual_appointment" }) {
+    if (!["appointment", "manual_appointment"].includes(templateCategory))
+      throw new Error("Select an appointment reminder template.");
     const appointments = await this.upcomingAppointments(patNum, aptNum);
     const appointment = appointments.find(row =>
       Number(row.PatNum) === patNum && Number(row.AptNum) === aptNum);
     if (!appointment || appointment.AptDateTime !== dateTime)
       throw new Error("The appointment has changed or is no longer upcoming. Choose an appointment again.");
-    if (!Object.keys(this.library.templates.manual_appointment || {}).length) await this.templates();
-    const row = this.rowWithTemplate({ ...appointment, _Kind: "patient", _TemplateKey: templateKey }, "manual_appointment");
+    if (!Object.keys(this.library.templates[templateCategory] || {}).length) await this.templates();
+    const row = this.rowWithTemplate({
+      ...appointment, _Kind: "patient", _TemplateKey: templateKey, _TemplateCategory: templateCategory,
+    }, templateCategory);
     const phone = this.model.phoneFor(row);
     if (!phone) throw new Error("This patient has no valid Wireless phone number.");
-    if (!/\{date(?:_full|_short)?\}/.test(row._TemplateText) ||
-        !/\{time(?:_lower)?\}/.test(row._TemplateText)) {
-      throw new Error("The appointment reminder template must include both a date and a time.");
-    }
+    const issue = this.model.upcomingTemplateIssue(row._TemplateText, row._TemplateKey, dateTime.slice(0, 10), this.today);
+    if (issue) throw new Error(issue);
     return { row, phone, message: this.model.renderMessage(this.config, row, row._TemplateText, this.today) };
   }
   async compose(row, category = "appointment", loggable = true, testOnly = false, reviewed) {
@@ -353,6 +355,7 @@ class SmsService {
           aptNum: Number(row.AptNum),
           dateTime: row.AptDateTime,
           templateKey: row._TemplateKey,
+          templateCategory: row._TemplateCategory,
         });
         if (fresh.phone !== reviewed.phone || fresh.message !== reviewed.message)
           throw new Error("The phone number or message has changed. Preview the reminder again.");

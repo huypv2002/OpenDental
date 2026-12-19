@@ -12,7 +12,7 @@ class DemoBridge {
       ES: "Hola {salutation}, su cita es {relative_day_es}, {date_full} a las {time_lower}. {clinic_name}",
       VI: "Chào {vi_salutation}, {clinic_name} nhắc lịch hẹn {relative_day_vi}, {weekday_vi} {date_full} lúc {time_lower}.",
       US_TODAY:
-        "Hello {first_name}, your appointment today is at {time_lower}. Thank you!",
+        "Hello {first_name}, your appointment today, {date_full}, is at {time_lower}. Thank you!",
     };
     Object.assign(appointment, {
       "6M RECALL - EN":"Hello {first_name}, it is time for your six-month dental cleaning. Call {clinic_phone}.",

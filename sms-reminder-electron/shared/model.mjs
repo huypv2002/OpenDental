@@ -204,6 +204,22 @@ export function hasAppointmentFields(text) {
     text || "",
   );
 }
+export function hasAppointmentReminderFields(text) {
+  return /\{date(?:_full|_short)?\}/.test(text || "") &&
+    /\{time(?:_lower)?\}/.test(text || "");
+}
+export function upcomingTemplateIssue(text, key, date, today) {
+  if (!hasAppointmentReminderFields(text))
+    return "This template must include both an appointment date and time.";
+  const literal = text.replace(/\{[^}]+\}/g, "");
+  if (/(?:^|[_ -])TODAY$/i.test(key) || /\b(?:today|hôm nay|hoy)\b/i.test(literal)) {
+    if (date !== today) return "Only for appointments today";
+  }
+  if (/(?:^|[_ -])TOMORROW$/i.test(key) || /\b(?:tomorrow|ngày mai|cita (?:de )?mañana)\b/i.test(literal)) {
+    if (date !== addDays(today, 1)) return "Only for appointments tomorrow";
+  }
+  return "";
+}
 export function formatDate(value, short = false) {
   const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
   return match ? `${match[2]}/${match[3]}${short ? "" : `/${match[1]}`}` : "";

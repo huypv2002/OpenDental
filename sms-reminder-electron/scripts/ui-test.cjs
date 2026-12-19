@@ -197,11 +197,14 @@ async function run() {
     assert.equal(await page.locator("#upcoming-appointment option").count(), 3);
     assert.equal(await page.isDisabled("#preview-upcoming"), true);
     await page.selectOption("#upcoming-appointment", "18007");
+    assert.ok(await page.locator("#upcoming-template option").count() > 1);
+    assert.equal(await page.locator("#upcoming-template option").filter({ hasText: "US_TODAY" }).isDisabled(), true);
+    await page.selectOption("#upcoming-template", JSON.stringify(["appointment", "US"]));
     const appointmentLabel = await page.locator("#upcoming-appointment option:checked").textContent();
     await page.click("#preview-upcoming");
     await page.waitForSelector('[data-modal-result="phone-link"]');
     const previewText = await page.locator("#modal pre").innerText();
-    assert.ok(previewText.includes(appointmentLabel.split(" · ")[0]));
+    assert.ok(previewText.toLowerCase().includes(appointmentLabel.split(" · ")[0].toLowerCase()));
     await page.click('[data-modal-result="phone-link"]');
     await page.waitForSelector('[data-modal-result="not-sent"]');
     assert.equal(await page.locator("#modal pre").innerText(), previewText);
