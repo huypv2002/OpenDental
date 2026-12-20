@@ -1,4 +1,4 @@
-﻿# Native Windows UI Automation adapter. One JSON request on stdin, JSON-lines on stdout.
+﻿﻿# Native Windows UI Automation adapter. One JSON request on stdin, JSON-lines on stdout.
 # Patient data is never interpolated into executable PowerShell or command arguments.
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -51,8 +51,12 @@ function Foreground($Window, [switch]$WaitForRecall) {
     Wait-RecallFocus $Window 'opening Phone Link'
     return
   }
-  Start-Sleep -Milliseconds 250
-  Assert-Focus $Window
+  if ($script:manualDraftActive) {
+    Wait-RecallFocus $Window 'opening the manual draft'
+  } else {
+    Start-Sleep -Milliseconds 250
+    Assert-Focus $Window
+  }
 }
 function Test-AppFocus($Window) {
   if ($script:bookingConfirmationActive) {
@@ -151,7 +155,8 @@ function Compose-Controls($Window) {
   $scored=@(Elements $Window | ForEach-Object {
     try {
       $e=$_;$c=$e.Current;$r=$c.BoundingRectangle
-      if (In-ComposePane $Window $e) {
+      if (($script:manualDraftActive -and $c.AutomationId -eq 'InputTextBox' -and
+           (Is-MessageInput $Window $e)) -or (In-ComposePane $Window $e)) {
         $knownInput=$c.AutomationId -eq 'InputTextBox';$score=0
         if ($knownInput -or $c.Name -notmatch '(?i)Search|New message|Recipient|Conversation|Notification|Zalo|Connected|Motorola|Battery|Mute|Calls|Photos|Tìm kiếm') {
           if ($knownInput) {$score+=280}
@@ -174,6 +179,21 @@ function Compose-Controls($Window) {
   return @($scored | ForEach-Object {$_.element})
 }
 function Focus-Compose($Window, [bool]$DailyRecall=$false) {
+  if ($script:manualDraftActive) {
+    Foreground $Window
+    $until=[DateTime]::UtcNow.AddSeconds(8)
+    do {
+      Assert-Focus $Window
+      foreach ($control in @(Compose-Controls $Window | Select-Object -First 8)) {
+        if (Is-MessageInput $Window $control) {
+          $focus=Focus-MessageInput $Window $control
+          if ($null -ne $focus) {return $focus}
+        }
+      }
+      Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $until)
+    throw 'Phone Link manual draft input is unavailable. Keep the conversation open and use Settings > Phone Link UI snapshot.'
+  }
   if ($DailyRecall) {Wait-RecallFocus $Window 'loading the message field'} else {Foreground $Window}
   foreach ($e in @(Compose-Controls $Window | Select-Object -First 8)) {
     try {
@@ -262,6 +282,7 @@ function Compose-Sms($Request) {
   if ([string]$Request.phone -notmatch '\d') {throw 'Missing phone number.'}
   if ([string]::IsNullOrWhiteSpace([string]$Request.message)) {throw 'The template message is empty.'}
   $bookingConfirmation = $Request.bookingConfirmation -eq $true
+  $script:manualDraftActive = $Request.mode -eq 'draft' -and $Request.fd2 -eq $true
   $script:bookingConfirmationActive = $bookingConfirmation
   $script:bookingMessageStarted = $false
   $strictFocus = $Request.dailyRecall -eq $true -or $bookingConfirmation
@@ -280,7 +301,7 @@ function Compose-Sms($Request) {
   # Start a fresh conversation, preserving the same sequential workflow as Python.
   $new = @(Elements $window | Where-Object { ($_.Current.AutomationId -eq 'NewMessageButton' -or $_.Current.Name -match '(?i)^(New message|New Message|Tin nhắn mới|Nuevo mensaje)$') -and -not $_.Current.IsOffscreen })
   if ($new.Count -gt 0) {Click-Element $new[0] $focusWindow} else {Keys $window '^n' 700}
-  Start-Sleep -Milliseconds $(if($Request.fd2){1100}else{3000})
+  Start-Sleep -Milliseconds 3000
   $window = Wait-Window '(?i)Phone Link|Your Phone|Liên kết Điện thoại' 8
   if ($strictFocus) {
     Wait-RecallFocus $window 'loading the recipient field'
@@ -300,7 +321,7 @@ function Compose-Sms($Request) {
   $actualPhone = (Value $recipient) -replace '\D',''
   if ($actualPhone.Length -eq 11 -and $actualPhone.StartsWith('1')) {$actualPhone=$actualPhone.Substring(1)}
   if ($actualPhone -ne $expectedPhone) {throw 'Could not verify the recipient number in Phone Link. No SMS sent.'}
-  Keys $window '{ENTER}' $(if($Request.fd2){1000}else{3000})
+  Keys $window '{ENTER}' 3000
   $window = Wait-Window '(?i)Phone Link|Your Phone|Liên kết Điện thoại' 8
   # The compose control can change after selecting a recipient. Refresh the entire UIA tree.
   $verified = $false
@@ -438,6 +459,7 @@ function Open-Patient($Request) {
 
 $script:bookingConfirmationActive = $false
 $script:bookingMessageStarted = $false
+$script:manualDraftActive = $false
 try {
   $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
   switch ($request.action) {
