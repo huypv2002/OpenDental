@@ -12,6 +12,54 @@ import {metlifeText,row} from './testSupport/insuranceTextFixtures.js';
 
 const source={code:'D0210',bundled:true,benefitCents:3920,feeCents:null,coveredCents:7400,date:null};
 const grouped={code:'D0220',date:'2025-09-19',status:'Denied',benefitCents:0,evidence:'Denied 65, J'};
+const deniedFilling = { code: 'D2393', tooth: '17', date: '2026-12-10', status: 'Denied', benefitCents: 0, feeCents: 16000, evidence: 'Denied J' };
+const allowedFilling = { code: 'D2160', tooth: '17', date: null, status: 'Approved', bundled: true, feeCents: null, coveredCents: 10400, benefitCents: 8320 };
+test('D2160 allowance uses the uniquely denied same-tooth D2393 date and covered expense', () => {
+  const [original, resolved] = resolveMetlifeAllowableProcedures([deniedFilling, allowedFilling]);
+  assert.equal(original, deniedFilling);
+  assert.equal(resolved.date, '2026-12-10');
+  assert.equal(resolved.feeCents, 10400);
+  assert.equal(resolved.benefitCents, 8320);
+  assert.equal(resolved.bundleResolution.sourceFeeCents, null);
+  assert.equal(resolved.bundleResolution.feeSource, 'covered-expense');
+  assert.equal(allowedFilling.feeCents, null);
+  assert.equal(resolveMetlifeAllowableProcedures([deniedFilling, { ...allowedFilling, feeCents: 12000 }])[1].feeCents, 12000);
+});
+test('D2160 ambiguous, mismatched, undocumented or invalid allowances stay in review', () => {
+  for (const rows of [
+    [], [deniedFilling, { ...deniedFilling }],
+    [{ ...deniedFilling, tooth: '18' }], [{ ...deniedFilling, evidence: 'Denied' }],
+    [{ ...deniedFilling, date: null }], [{ ...deniedFilling, code: 'D2392' }]
+  ]) assert.throws(() => resolveMetlifeAllowableProcedures([...rows, allowedFilling]), { code: 'EOB_REVIEW_REQUIRED' });
+  for (const coveredCents of [null, -1, 1.5, 8000, NaN])
+    assert.throws(() => resolveMetlifeAllowableProcedures([deniedFilling, { ...allowedFilling, coveredCents }]), { code: 'EOB_REVIEW_REQUIRED' });
+});
+
+test('D2160 allowance and replay produce one payment and preserve the original source metadata (simulated DB)', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'metlife-amalgam-'));
+  try {
+    const original = row([[10,'09/20/2026'],[28,'Approved'],[45,'( D4341 )'],[75,'UR'],[90,'$100.00'],[110,'$0.00'],[130,'$100.00'],[150,'$0.00'],[170,'$80.00']]);
+    const denied = row([[10,'09/20/2026'],[28,'Denied'],[45,'( D2393 )'],[75,'17'],[90,'$160.00'],[110,'$0.00'],[150,'$0.00'],[170,'$0.00'],[190,'J']]);
+    const replacement = row([[10,'Allowable'],[28,'Approved'],[45,'( D2160 )'],[75,'17'],[110,'$0.00'],[130,'$104.00'],[150,'$0.00'],[170,'$83.20']]);
+    const text = metlifeText.replace(original, denied + '\n' + replacement).replace(/\$80\.00/g, '$83.20');
+    const parsed = parseMetlife(readInsuranceTextDocument(Buffer.from(text)).extracted, { clinicConfirmedPaid: true });
+    assert.deepEqual(parsed.errors, []);
+    const ledger = await insuranceLedger(root, [{ patNum: 690, firstName: 'TEST', lastName: 'PERSON', claimNumber: parsed.claimRaw, procedures: parsed.procedures, serviceDate: '2026-09-20' }]);
+    const file = path.join(root, '690.txt');
+    await fs.writeFile(file, text);
+    await processSinglePdf(ledger.pool, file, { hashSplits: ledger.hashes });
+    await fs.writeFile(file, text);
+    await processSinglePdf(ledger.pool, file, { hashSplits: ledger.hashes });
+    assert.equal(ledger.payments.length, 1);
+    assert.equal(Number(ledger.payments[0].PayAmt), 83.20);
+    assert.equal(Number(ledger.procs.find(p => p.ProcCode === 'D2160').ProcFee), 104);
+    const detail = JSON.parse(ledger.history[0].Details).procedures.find(p => p.code === 'D2160');
+    assert.equal(detail.feeCents, null);
+    assert.equal(detail.bundleResolution.feeCents, 10400);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
 test('D0210 uses grouped X-ray date and EOB Covered Expense without modifying source',()=>{
   const [p]=resolveMetlifeAllowableProcedures([source,grouped]);
   assert.equal(p.date,'2025-09-19');assert.equal(p.feeCents,7400);assert.equal(p.benefitCents,3920);

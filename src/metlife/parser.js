@@ -149,10 +149,17 @@ export function parseMetlife(extracted, {clinicConfirmedPaid = false} = {}) {
           }
         }
         if (benefit === null) errors.push(`${code}: không xác định duy nhất Plan Benefit.`);
-        const teeth = row
+        let teeth = row
           .filter((t) => t.x / p.width >= 0.38 && t.x / p.width < 0.46)
           .map((t) => t.str)
           .filter((t) => /^([A-T]|0?[1-9]|[12][0-9]|3[0-2])$/.test(t));
+        // Right-aligned tooth values can sit just left of the Tooth heading
+        // after PDF-to-TXT column mapping. Limit this recovery to the paired
+        // restoration codes and keep description numbers outside the range.
+        if (!teeth.length && ['D2393', 'D2160'].includes(code)) {
+          teeth = row.filter(t => t.x / p.width >= 0.35 && t.x / p.width < 0.38)
+            .map(t => t.str).filter(t => /^(?:0?[1-9]|[12][0-9]|3[0-2])$/.test(t));
+        }
         const areaText=row.filter(t=>t.x/p.width>=0.30&&t.x/p.width<0.46).map(t=>t.str).join(' ').toUpperCase();
         const quadrants=[...new Set([...areaText.matchAll(/\b(?:UR|UL|LR|LL|Q0[1-4])\b/g)].map(m=>({Q01:'UR',Q02:'UL',Q03:'LL',Q04:'LR'}[m[0]]||m[0])))];
         if(/^D434[12]$/.test(code)&&quadrants.length>1)errors.push(`${code}: vùng hàm không xác định duy nhất.`);
